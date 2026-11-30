@@ -34,8 +34,9 @@ export function chatgptGateAdvisories(tools: readonly PublishedTool[]): readonly
     finding: "The catalog cannot establish whether a scheduled Chat run will execute a tool.",
     consequence:
       "Client/operator check: distinguish enabled Actions from approval Permissions, select the " +
-      "intended app account, and inspect workspace restrictions. Allow all actions does not " +
-      "override safety protections or provider authorization. A green wire test is not a " +
+      "intended app account, and inspect workspace restrictions. No permission level — Allow " +
+      "low-risk tools or Allow all tools included — overrides safety protections or provider " +
+      "authorization. A green wire test is not a " +
       "scheduled-run certification; verify in Chat, not Work or Codex.",
     source: VENDOR.OPENAI_APP_PERMISSIONS,
     relation: "reports",

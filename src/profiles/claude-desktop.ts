@@ -14,12 +14,18 @@
  * exactly that mistake.
  *
  * **Re-read 2026-08-29 against the `2026-07-28` revision. No OAuth field moved**, and what was
- * recorded about these surfaces is a gap rather than a behaviour: **which revision each hosted
- * surface negotiates is Unverified** — support was announced as rolling out across Claude products
- * with no surface-by-surface breakdown — so nothing about it is asserted here. Two operational facts
- * that follow are worth knowing while reading a failure: a hosted connector's tool list has been
- * reproduced surviving reconnect, org-level delete-and-re-add, a restart and a tool rename, and
- * custom connectors render a generic globe rather than published `icons[]`.
+ * recorded about these surfaces is a gap rather than a behaviour: **which revision a hosted surface
+ * negotiates for a plain tool call is Unverified** — Anthropic states only that hosted chats speak
+ * `2026-07-28` to connectors that use tasks or file transfers — so nothing about it is asserted
+ * here. Two operational facts are worth knowing while reading a failure: a hosted connector's tool
+ * list has been reproduced surviving reconnect, org-level delete-and-re-add, a restart and a tool
+ * rename, and custom connectors render a generic globe rather than published `icons[]`.
+ *
+ * **The public client is the normal case, not the only one.** Anthropic now says CIMD registers
+ * Claude as a public client "normally": when the authorization server lists `private_key_jwt`,
+ * Claude may present a second, confidential metadata document instead. This profile drives the
+ * public document, whose live copy was re-fetched 2026-11-30 unchanged; the discovery family
+ * advises about the second one when it can apply.
  */
 
 import { VENDOR } from "../harness/specifications.js";
@@ -87,7 +93,9 @@ export function claudeDesktopProfile(clientMetadataUrl: string): VendorProfile {
     documentation: VENDOR.ANTHROPIC_AUTH,
     verifiedAgainst:
       "Anthropic connector documentation and live CIMD, read 2026-08-14 and re-read 2026-08-29 " +
-      "for the 2026-07-28 revision — no OAuth field moved",
+      "for the 2026-07-28 revision — no OAuth field moved. The live public document was " +
+      "re-fetched 2026-11-30 byte-identical; the authentication page then added the confidential " +
+      "`/confidential_client` document, which this profile does not drive",
 
     // Spec priority is pre-registration → CIMD → DCR, and Claude elects CIMD when the server
     // advertises BOTH `client_id_metadata_document_supported: true` and `"none"` among the
@@ -98,8 +106,8 @@ export function claudeDesktopProfile(clientMetadataUrl: string): VendorProfile {
     clientMetadata: claudeClientMetadata(clientMetadataUrl),
     clientMetadataPath: CLIENT_METADATA_PATH,
 
-    // Claude's CIMD client is a public client; the token endpoint must accept a PKCE-only request
-    // with no client secret.
+    // Claude's public CIMD client — the one it presents unless the server lists `private_key_jwt`;
+    // the token endpoint must accept a PKCE-only request with no client secret.
     tokenEndpointAuthMethod: "none",
 
     // "RFC 8707 `resource` is sent on authorization and token requests, set to the canonical MCP

@@ -31,9 +31,9 @@ export interface HtmlTag {
 export function parseAttributes(tag: string): Map<string, string> {
   const attributes = new Map<string, string>();
   const pattern = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
-  let match = pattern.exec(tag);
   // The first match is the tag name itself; skip it.
-  match = pattern.exec(tag);
+  pattern.exec(tag);
+  let match = pattern.exec(tag);
   while (match !== null) {
     attributes.set(match[1].toLowerCase(), match[2] ?? match[3] ?? match[4] ?? "");
     match = pattern.exec(tag);

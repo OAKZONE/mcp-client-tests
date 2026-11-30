@@ -209,6 +209,7 @@ async function startRemoteDeployment(
 ` +
         "  Nothing was started — this target declares `deployment: { remote: true }`, so the " +
         "server is expected to already be serving that origin.",
+      { cause: error },
     );
   }
 

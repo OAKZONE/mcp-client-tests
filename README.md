@@ -9,7 +9,7 @@ actually be able to use this?**
 ## What it does
 
 It starts your server as a real process, behind the reverse-proxy shape every deployment runs
-behind, and drives it as Claude Desktop, Claude Code, and ChatGPT — over a real socket, against your
+behind, and drives it as Claude Desktop, Claude Code, ChatGPT and Codex — over a real socket, against your
 real storage, with **nothing mocked, including authentication.** Every assertion cites the clause it
 comes from, and the citation travels into the failure message.
 
@@ -98,7 +98,7 @@ five layers the client owns, and a call can die at any of them with nothing repo
 
 For **scheduled ChatGPT Chat writes**, the tool-surface report includes annotation and approval
 advisories. [The troubleshooting guide](docs/chatgpt-scheduled-writes.md) explains what servers can
-fix, what operators must verify, and why Allow all actions does not guarantee unattended execution.
+fix, what operators must verify, and why no ChatGPT permission level guarantees unattended execution.
 
 **`webmcp` asserts against a different specification from the rest.** WebMCP is the browser API that
 lets a page hand its own functions to an agent attached to the browser. It borrows MCP's vocabulary

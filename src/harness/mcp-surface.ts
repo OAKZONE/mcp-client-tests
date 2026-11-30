@@ -232,6 +232,45 @@ export function declaredExtensions(capabilities: unknown): readonly string[] {
 }
 
 /**
+ * Whether a published schema is a closed object — one that rejects any property it does not name.
+ *
+ * Only the root is read, because the root is what a result's top-level keys are validated against,
+ * and that is where a field a server adds later lands. `additionalProperties: false` is the closing
+ * keyword JSON Schema defines for it; `unevaluatedProperties: false` closes an object the same way
+ * once composition is involved, so both count.
+ *
+ * @param schema - A tool's `outputSchema` as published.
+ * @returns True when the root object refuses properties it does not declare.
+ */
+export function isClosedObjectSchema(schema: unknown): boolean {
+  const root = asRecord(schema);
+  return root?.additionalProperties === false || root?.unevaluatedProperties === false;
+}
+
+/**
+ * The `revision` a declared extension's settings carry, if any.
+ *
+ * Under the extension lifecycle (SEP-3392) a **Beta** extension may break under the same identifier,
+ * and signals it by adding or incrementing a `revision` string in its settings object. An absent
+ * `revision` means the initial one, and a peer that receives a `revision` it does not know SHOULD
+ * NOT enable the extension. So the identifier alone no longer says which text a server implements:
+ * this is the second coordinate a suite needs before it may judge one.
+ *
+ * @param capabilities - The `capabilities` object from a `server/discover` result.
+ * @param identifier - The extension identifier, e.g. `io.modelcontextprotocol/skills`.
+ * @returns The declared `revision` when it is a non-empty string; undefined when the extension is
+ *   undeclared, declares none, or declares one in a shape no conforming server sends.
+ */
+export function extensionRevision(
+  capabilities: unknown,
+  identifier: string,
+): string | undefined {
+  const extensions = asRecord(asRecord(capabilities)?.extensions);
+  const revision = asRecord(extensions?.[identifier])?.revision;
+  return typeof revision === "string" && revision.length > 0 ? revision : undefined;
+}
+
+/**
  * Say why an icon would not load.
  *
  * The constraint that decides this is not in the protocol document: the one client documented to

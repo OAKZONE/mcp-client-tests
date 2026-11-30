@@ -119,15 +119,17 @@ export function parseInputSchema(value: unknown): Record<string, unknown> | unde
 /**
  * Say what is wrong with a provided schema, allowing the optional field to be omitted.
  *
- * Legacy string schemas are normalized. Explicit null, unreadable strings and malformed properties
- * cannot describe inputs; an omitted schema is allowed by the current draft's dictionary.
+ * Legacy string schemas are normalized. Unreadable strings and malformed properties cannot describe
+ * inputs. An omitted schema is allowed, and **`null` is how an omitted one is reported**: the draft's
+ * `Tool` interface types `inputSchema` as `object?`, which "can be null when … not provided" and is
+ * "never purely undefined now" — so treating `null` as a defect would fail every page that declares
+ * no schema, on every browser implementing the current interface.
  *
  * @param value - The `inputSchema` as `getTools()` returned it.
  * @returns What is wrong with it, or undefined when nothing is.
  */
 export function registeredToolSchemaProblem(value: unknown): string | undefined {
-  if (value === undefined) return undefined;
-  if (value === null) return "publishes a null `inputSchema` instead of an object";
+  if (value === undefined || value === null) return undefined;
   const encoding = inputSchemaEncoding(value);
   if (encoding === "opaque-string") {
     return "publishes an `inputSchema` string that does not parse as a JSON object";

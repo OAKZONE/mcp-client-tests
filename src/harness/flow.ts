@@ -325,6 +325,7 @@ export async function runAuthorizationLeg(
     throw new Error(
       `${(error as Error).message}\n  navigation:\n${walk}\n  final content-type: ` +
         `${toConsent.response.headers.get("content-type") ?? "(none)"}`,
+      { cause: error },
     );
   }
 

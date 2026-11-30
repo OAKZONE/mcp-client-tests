@@ -147,17 +147,6 @@ const READ_WEBMCP_REGISTRATION = "2026-09-10";
 const READ_RESERVED_NAMES = "2026-09-09";
 
 /**
- * When the MCP extensions registry and the extension specifications beside it were read.
- *
- * Its own stamp for the reason every other one has one: this pass opened the registry itself, the
- * Skills-over-MCP proposal that had merged since the last read, the Tasks extension, and the
- * deprecation registry — and left every other row standing. What it establishes is mostly that the
- * core did **not** move: the revision is the same, and the deprecation registry's removed-feature
- * section is still empty.
- */
-const READ_EXTENSIONS_REGISTRY = "2026-09-22";
-
-/**
  * When the vendor client-gate sources re-read in this pass were last verified.
  *
  * A separate stamp from {@link READ_VENDOR_SWEEP} even though both name a vendor sweep, for the
@@ -168,6 +157,12 @@ const READ_VENDOR_GATES = "2026-09-22";
 
 /** Only sources actually reopened during the October refresh use this stamp. */
 const READ_OCTOBER = "2026-10-19";
+
+/**
+ * Only sources reopened during the November refresh use this stamp — the vendor references and
+ * specification texts the agent toolkit's v0.80.0 knowledge base re-verified, and nothing else.
+ */
+const READ_NOVEMBER = "2026-11-30";
 
 /**
  * IETF clauses. These bind every OAuth client, so an assertion citing one of these belongs in the
@@ -323,6 +318,21 @@ export const IETF = Object.freeze({
     "RFC 7009 §2 (Token Revocation)",
     `${RFC}/rfc7009#section-2`,
     READ,
+  ),
+  /**
+   * A Client ID Metadata Document is matched against what the server supports, never rejected for
+   * listing more: the authorization server intersects the document's `grant_types` and
+   * `response_types` with its own and returns `invalid_client` only when an intersection is empty.
+   *
+   * It matters because hosted clients publish grants a server may not offer — Claude's and
+   * ChatGPT's live documents both list `urn:ietf:params:oauth:grant-type:jwt-bearer` — and a server
+   * that rejects the whole document over one unsupported entry refuses every user of that client.
+   */
+  CIMD_GRANT_INTERSECTION: clause(
+    "OAuth Client ID Metadata Document, draft-ietf-oauth-client-id-metadata-document-03 §6 " +
+      "(intersect `grant_types` and `response_types`; `invalid_client` only when one is empty)",
+    "https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03#section-6",
+    READ_NOVEMBER,
   ),
   /** `private_key_jwt` client authentication by signed assertion. */
   PRIVATE_KEY_JWT: clause(
@@ -483,6 +493,25 @@ export const MCP = Object.freeze({
     `${MCP_STATELESS}/server/tools`,
     READ_STATELESS,
   ),
+  /**
+   * A client may validate a result against the `outputSchema` it cached rather than the one
+   * published now, so a result must stay valid against older versions too.
+   *
+   * Two halves with two grades. That a closed schema (`additionalProperties: false`) rejects a
+   * property it does not name is JSON Schema itself. That shipping clients validate against a
+   * *cached* version and rejected results once required fields were removed comes from one spec
+   * issue thread — which is why the whole clause is graded down and only ever advises.
+   */
+  TOOL_OUTPUT_SCHEMA_EVOLUTION: graded(
+    "MCP specification issue #3554 (clients rejecting results against a cached `outputSchema`), " +
+      "with JSON Schema's `additionalProperties` semantics",
+    "https://github.com/modelcontextprotocol/modelcontextprotocol/issues/3554",
+    READ_NOVEMBER,
+    "thin",
+    "the closed-schema behaviour is JSON Schema's own, but that clients validate against a cached " +
+      "schema version rests on one issue report — treat it as a risk to design around, not as a " +
+      "documented client contract",
+  ),
   /** Execution errors ride the result with `isError`; malformed requests and unknown tools are JSON-RPC errors. */
   TOOL_ERROR_CHANNELS: clause(
     "MCP 2026-07-28 — Server Tools (execution errors versus protocol errors)",
@@ -532,9 +561,25 @@ export const MCP = Object.freeze({
    * rather than a matter of taste.
    */
   TOOL_ANNOTATION_DEFAULTS: clause(
-    "MCP — Tool annotations announcement (the assumed defaults when `annotations` is absent)",
-    "https://blog.modelcontextprotocol.io/posts/2026-03-16-tool-annotations/",
-    READ_VENDOR_SWEEP,
+    "MCP 2026-07-28 — Schema (`ToolAnnotations` per-hint defaults: `readOnlyHint` false, " +
+      "`destructiveHint` true, `idempotentHint` false, `openWorldHint` true)",
+    `${MCP_STATELESS}/schema`,
+    READ_NOVEMBER,
+  ),
+  /**
+   * Inside a tool's `inputSchema`, keep `properties` at the root and let `oneOf` / `anyOf` branches
+   * carry only presence assertions such as `required`.
+   *
+   * Authoring guidance on the schema reference (spec PR #3185), not a MUST — so it reaches a
+   * consumer only as advice. The reason it exists is what makes it worth advising: a branch that
+   * fails on a type constraint is indistinguishable from a branch that does not apply, so type
+   * constraints placed inside branches silently go unenforced.
+   */
+  TOOL_SCHEMA_COMPOSITION: clause(
+    "MCP 2026-07-28 — Schema (`Tool.inputSchema`: declare `properties` at the root, keep " +
+      "composition branches to presence assertions such as `required`)",
+    `${MCP_STATELESS}/schema`,
+    READ_NOVEMBER,
   ),
   /** Tools, prompts, resources, templates and server identity may each carry `icons[]`. */
   ICONS: clause(
@@ -572,8 +617,16 @@ export const MCP = Object.freeze({
    * `server/discover` under `capabilities.extensions`.
    *
    * The registry the project maintains under `io.modelcontextprotocol/` holds MCP Apps (the UI
-   * extension), Skills ({@link EXTENSION_SKILLS}), Tasks ({@link EXTENSION_TASKS}), OAuth client
-   * credentials, and Enterprise-Managed Authorization.
+   * extension), Skills ({@link EXTENSION_SKILLS}), Tasks ({@link EXTENSION_TASKS}), Server Cards
+   * ({@link EXTENSION_SERVER_CARD}), Events ({@link EXTENSION_EVENTS}), OAuth client credentials,
+   * and Enterprise-Managed Authorization.
+   *
+   * **An identifier no longer names one text.** The extension lifecycle (SEP-3392, Final
+   * 2026-10-27) moves an extension through Experimental → Beta → Stable, and lets a Beta extension
+   * break under the same identifier, marking each break with a `revision` string in its settings
+   * object. An absent `revision` is the initial one, and a peer that receives one it does not know
+   * SHOULD NOT enable the extension. A suite judging an extension therefore needs its identifier
+   * *and* its revision.
    *
    * **Both declarations are objects keyed by extension identifier, never arrays of names** — the
    * value is that extension's settings object, and an empty one means "supported, no settings"
@@ -587,9 +640,10 @@ export const MCP = Object.freeze({
    * absence alone is never a finding.
    */
   EXTENSIONS: clause(
-    "MCP Extensions — capability negotiation (`capabilities.extensions` on `server/discover`)",
+    "MCP Extensions — capability negotiation (`capabilities.extensions` on `server/discover`), " +
+      "with SEP-3392's stages and per-extension `revision`",
     "https://modelcontextprotocol.io/extensions",
-    READ_EXTENSIONS_REGISTRY,
+    READ_NOVEMBER,
   ),
   /**
    * Server identity — and with it `instructions` — rides the protocol's own metadata channel:
@@ -601,17 +655,20 @@ export const MCP = Object.freeze({
     READ_STATELESS,
   ),
   /**
-   * Roots, Sampling, Logging, HTTP+SSE and DCR are deprecated on a twelve-month floor.
+   * Roots, Sampling, Logging and DCR are deprecated on a twelve-month floor; the HTTP+SSE transport
+   * is on a shorter clock.
    *
-   * **Deprecated is not removed, and the distinction is the whole point of the floor.** A re-read of
-   * the deprecation registry on {@link READ_EXTENSIONS_REGISTRY} found its removed-feature section
-   * still empty, so nothing asserted against a deprecated feature has stopped being true — a server
-   * still speaking one is behind, not broken.
+   * **Deprecated is not removed, and the distinction is the whole point of the floor.** The
+   * deprecation registry's removed-feature section was still empty when re-read, so nothing asserted
+   * against a deprecated feature has stopped being true — a server still speaking one is behind,
+   * not broken. **HTTP+SSE is the exception to the twelve months**: its earliest removal is three
+   * months after SEP-2596 reached Final (2026-06-03), so the next revision may drop it.
    */
   DEPRECATIONS: clause(
-    "MCP 2026-07-28 — Release announcement (deprecation policy)",
-    "https://blog.modelcontextprotocol.io/posts/2026-07-28/",
-    READ_EXTENSIONS_REGISTRY,
+    "MCP 2026-07-28 — Deprecated features (twelve-month floor; HTTP+SSE eligible for removal " +
+      "three months after SEP-2596 reached Final)",
+    `${MCP_STATELESS}/deprecated`,
+    READ_NOVEMBER,
   ),
   /**
    * The Tasks extension (`ext-tasks`) — durable handles for work that outlives one call.
@@ -621,11 +678,45 @@ export const MCP = Object.freeze({
    * {@link RESULT_TYPE}'s value set must be read as open. Nothing in this package asserts the
    * extension — it is negotiated and off unless both sides opt in, so a server that has never heard
    * of it is conforming and must not be advised about it.
+   *
+   * Its stage is **Beta, to Core**; a promotion into the core protocol is only a draft SEP, so the
+   * extension is still negotiated. A request missing a client capability it needs answers
+   * `-32021` ("Missing Required Client Capability"); the overview's earlier `-32003` was a
+   * documentation error.
    */
   EXTENSION_TASKS: clause(
-    "SEP-2663 — Tasks Extension (Final; `resultType: \"task\"`, `tasks/get`, `tasks/update`, `tasks/cancel`)",
+    "SEP-2663 — Tasks Extension (Final; Beta, to Core; `resultType: \"task\"`, `tasks/get`, " +
+      "`tasks/update`, `tasks/cancel`)",
     "https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/2663-tasks-extension.md",
-    READ_OCTOBER,
+    READ_NOVEMBER,
+  ),
+  /**
+   * MCP Events (`io.modelcontextprotocol/events`, SEP-3415, Final, Beta) — server-sent event
+   * subscriptions, negotiated like every other extension.
+   *
+   * Recorded so the registry is complete, and for the one sentence that binds a server that has
+   * never heard of it: a server that does not offer Events "answers any `events/*` request with
+   * `-32601`" — which is plain JSON-RPC method-not-found, asserted from {@link JSONRPC_METHOD_NOT_FOUND}
+   * rather than from here. Events leaves `notifications/tools/list_changed` unaffected.
+   */
+  EXTENSION_EVENTS: clause(
+    "SEP-3415 — Events Extension (Final; Beta; a server not offering it answers `events/*` with -32601)",
+    "https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/3415-events-extension.md",
+    READ_NOVEMBER,
+  ),
+  /**
+   * An unknown method is answered with JSON-RPC's own error: code `-32601`, "Method not found".
+   *
+   * The base the whole protocol stands on, and the reason a client can probe for an optional
+   * primitive or extension and read the answer: a server that answers an unknown method with a
+   * result, an HTTP error page or silence leaves the client unable to tell "not offered" from
+   * "broken".
+   */
+  JSONRPC_METHOD_NOT_FOUND: clause(
+    "JSON-RPC 2.0 — §5.1 Error object (`-32601` Method not found: the method does not exist or is " +
+      "not available)",
+    "https://www.jsonrpc.org/specification#error_object",
+    READ_NOVEMBER,
   ),
   /**
    * Skills over MCP (`ext-skills`) — serving skills at run time over the wire.
@@ -636,20 +727,25 @@ export const MCP = Object.freeze({
    * more — so a larger skill is a server-side recommendation breached, never a client-side rejection
    * guaranteed. And **`skill://` is a SHOULD**, so a skill must not be identified by its URI scheme.
    *
-   * The extension's directory was renamed from `experimental-ext-skills` to `ext-skills` when the
-   * proposal merged, which invalidates any source URL written against the older path.
+   * **It is a Beta extension** (SEP-3392), so it may break under its identifier, marking the break
+   * with a `revision` in its settings. The assertions citing this clause were read against the
+   * initial revision and run only against a server declaring none.
+   *
+   * **The source path moves with the stage.** The specification moved from `specification/stable/`
+   * to `specification/beta/` on 2026-10-29, and GitHub does not redirect a moved path — so this link
+   * breaks again on the next stage change, and the overview page is the fallback.
    */
   EXTENSION_SKILLS: clause(
-    "Skills over MCP — Capability Negotiation and Listing / Getting a Skill " +
+    "Skills over MCP (Beta) — Capability Negotiation and Listing / Getting a Skill " +
       "(advertised servers implement both methods and Resources; complete results require caching hints)",
-    "https://github.com/modelcontextprotocol/ext-skills/blob/main/specification/stable/skills.mdx",
-    READ_OCTOBER,
+    "https://github.com/modelcontextprotocol/ext-skills/blob/main/specification/beta/skills.mdx",
+    READ_NOVEMBER,
   ),
   SKILL_MANIFEST: clause(
-    "Skills over MCP — Skill Entries and Resources (frontmatter, explicit file manifests or " +
+    "Skills over MCP (Beta) — Skill Entries and Resources (frontmatter, explicit file manifests or " +
       "`dynamic`, SHA-256 digests and byte sizes; no mandatory `skill://` scheme or name uniqueness)",
-    "https://github.com/modelcontextprotocol/ext-skills/blob/main/specification/stable/skills.mdx#skill-entries",
-    READ_OCTOBER,
+    "https://github.com/modelcontextprotocol/ext-skills/blob/main/specification/beta/skills.mdx#skill-entries",
+    READ_NOVEMBER,
   ),
   EXTENSION_SERVER_CARD: clause(
     "SEP-2127 — MCP Server Cards (Final; optional static remote-connectivity metadata, " +
@@ -767,12 +863,20 @@ export const WEBMCP = Object.freeze({
     "https://developer.chrome.com/docs/ai/webmcp",
     READ_VENDOR_SWEEP,
   ),
-  /** The public schema is an optional object; internal string storage is not the caller API. */
+  /**
+   * The public schema is an optional object, reported as `null` when the page provided none.
+   *
+   * The draft's `RegisteredTool` dictionary became the `Tool` interface (webmcp#348): `inputSchema`
+   * and `annotations` are `object?` and "can be null when their respective values are not
+   * provided. They are never purely undefined now." Its provenance member `window` is renamed
+   * `source` on Chrome's `main`, while 158 and 159 still spell it `window`. Internal string storage
+   * from older Chrome builds is not the caller API.
+   */
   INPUT_SCHEMA_SHAPE: clause(
-    "WebMCP — Draft Community Group Report §4.2.6 (`RegisteredTool.inputSchema` is optional " +
-      "IDL `object`; legacy Chrome exposed a JSON string)",
-    "https://webmachinelearning.github.io/webmcp/#dictdef-registeredtool",
-    READ_OCTOBER,
+    "WebMCP — Draft Community Group Report (`Tool.inputSchema` is `object?`, null when not " +
+      "provided; legacy Chrome exposed a JSON string)",
+    "https://github.com/webmachinelearning/webmcp/pull/348",
+    READ_NOVEMBER,
   ),
   /**
    * `executeTool(tool, inputObject, options)` — the arguments go in as an IDL `object`, and the
@@ -781,7 +885,7 @@ export const WEBMCP = Object.freeze({
    * The asymmetry is the draft's own: the input is typed as a structure and the output as text.
    */
   EXECUTE_TOOL: clause(
-    "WebMCP — Draft Community Group Report §4.2 (`Promise<DOMString> executeTool(RegisteredTool " +
+    "WebMCP — Draft Community Group Report §4.2 (`Promise<DOMString> executeTool(Tool " +
       "tool, optional object inputObject, optional ModelContextExecuteToolOptions options)`; " +
       "omitted input becomes an empty object)",
     "https://webmachinelearning.github.io/webmcp/#dom-modelcontext-executetool",
@@ -800,6 +904,12 @@ export const WEBMCP = Object.freeze({
    * "registered none by load" is not, because at `load` the normal case cannot have happened yet:
    * the imperative API exists to publish a live application's own functions, and a live application
    * registers from a lifecycle hook that fires after hydration.
+   *
+   * **A page can now say it is not ready, and still sets no deadline by doing so.** The draft's
+   * `waitForToolsUntil(promise)` (webmcp#373; Chrome from 160) tells tool consumers to wait until
+   * the promise settles "or a timeout elapses", and leaves that timeout implementation-defined. It
+   * is the readiness signal a late-registering page should send to the browser's own agent; it
+   * changes nothing above, because it states no deadline either.
    *
    * Graded down deliberately. A page slower than the deadline is not violating anything, and a
    * package that asserted a timing number would eventually fail a correct page for being slow.
@@ -965,6 +1075,23 @@ export const VENDOR = Object.freeze({
     READ,
   ),
   /**
+   * Claude's hosted surfaces have a **second** metadata document, for an authenticated client.
+   *
+   * "If your metadata lists `private_key_jwt`, Claude can instead present a second metadata
+   * document, whose URL ends in `/confidential_client`, and authenticate with a signed client
+   * assertion. On Enterprise Managed Auth exchanges it can do this even when `"none"` isn't
+   * listed, and on other sign-ins only for some servers." And "adding or removing `private_key_jwt`
+   * in `token_endpoint_auth_methods_supported` changes which client Claude presents". The document
+   * signs ES256 against `https://claude.ai/v1/mcp/jwks`. Which servers get it outside Enterprise
+   * Managed Auth is not stated.
+   */
+  ANTHROPIC_CONFIDENTIAL_CIMD: clause(
+    "Anthropic — Authentication for connectors (the `/confidential_client` metadata document " +
+      "Claude may present when the server lists `private_key_jwt`)",
+    "https://claude.com/docs/connectors/building/authentication",
+    READ_NOVEMBER,
+  ),
+  /**
    * Re-read 2026-09-05, when the redirect-URI guidance was found to have been recorded backwards.
    *
    * The **stable** `https://chatgpt.com/connector_platform_oauth_redirect` is the *recommended*
@@ -1018,34 +1145,41 @@ export const VENDOR = Object.freeze({
    * changelog would claim a re-read that did not happen, which is the one thing the dates in this
    * file exist to prevent.
    *
-   * What the v2.1.271–v2.1.278 entries establish, each quoted from the changelog itself:
+   * What the entries establish, each quoted from the changelog itself, with version numbers as the
+   * GitHub release bodies record them:
    *
    * - **The `2026-07-28` probe has no install carve-out left.** Bedrock, Vertex, Foundry and
-   *   telemetry-disabled installs now use the v2 MCP client and `2026-07-28` negotiation with
-   *   direct HTTP servers by default, "as other installs already do"; a user opts out with
-   *   `MCP_SDK_GENERATION=v1` or `MCP_PROTOCOL_NEGOTIATION=legacy` (v2.1.278).
-   * - **A `403 insufficient_scope` is finally diagnosed as itself**: it was reported to the user as
-   *   an expired sign-in, and "the error now names the missing permissions and points to `/mcp`
-   *   re-authentication" (v2.1.278). **The message is all that changed** — nothing states that the
+   *   telemetry-disabled installs use the v2 MCP client and `2026-07-28` negotiation with direct
+   *   HTTP servers by default, "as other installs already do" (v2.1.274). A user can still force
+   *   the older negotiation with `MCP_PROTOCOL_NEGOTIATION=legacy`; since v2.1.323
+   *   `MCP_SDK_GENERATION=v1` only runs the v2 client in a compatibility mode.
+   * - **A `403 insufficient_scope` is diagnosed as itself**: it was reported to the user as an
+   *   expired sign-in, and "the error now names the missing permissions and points to `/mcp`
+   *   re-authentication" (v2.1.274). **The message is all that changed** — nothing states that the
    *   challenge's `scope` is now unioned into the re-authorization request.
-   * - **Client registrations are no longer mishandled** (v2.1.274): "denying consent forced a new
+   * - **Client registrations are no longer mishandled** (v2.1.271): "denying consent forced a new
    *   one, one for another redirect URI was reused, and a concurrent write could delete a valid one
    *   or keep a mismatched one".
    * - **`list_changed` is honoured for prompts and resources without a declared `listChanged`**
-   *   (v2.1.278). Declare the capability regardless; it is the only form every client version acts
-   *   on.
+   *   (v2.1.274). Declaring the capability is still what the specification asks of a server that
+   *   emits the notification.
    * - **Unattended runs gained a bound and a notice**: `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` bounds
-   *   "how long the first non-interactive turn waits for connecting MCP servers (`0` = don't wait)"
-   *   (v2.1.274), and a mid-session disconnect whose automatic reconnection gives up now raises a
-   *   notification pointing at `/mcp` (v2.1.273).
-   * - **Two managed-configuration fixes** (v2.1.273, v2.1.277) — see {@link ANTHROPIC_MANAGED_MCP}.
-   * - **Two auto-mode classifier changes** (v2.1.273, v2.1.278) — see {@link ANTHROPIC_AUTO_MODE}.
+   *   "how long the first non-interactive turn waits for connecting MCP servers (`0` = don't wait)",
+   *   and a mid-session disconnect whose automatic reconnection gives up raises a notification
+   *   pointing at `/mcp`.
+   * - **Server instructions are cut at 4,096 characters** (v2.1.296), the same cap as a tool
+   *   description loaded up front; tool search matches only that opening window.
+   * - **Annotations decide retries and parallelism** (v2.1.307): "only read-only or idempotent tools
+   *   are now retried" — once, on a new connection — and `readOnlyHint` tools "run in parallel with
+   *   other read-only calls". A mislabelled write can therefore run twice, or concurrently.
+   * - **Managed-configuration fixes** — see {@link ANTHROPIC_MANAGED_MCP}.
+   * - **Auto-mode classifier changes** — see {@link ANTHROPIC_AUTO_MODE}.
    */
   ANTHROPIC_CLAUDE_CODE_CHANGELOG: clause(
-    "Anthropic — Claude Code `CHANGELOG.md`, through v2.1.303 (stdio and hosted-connector " +
-      "2026-07-28 probes; re-authentication prompt; missing result fields fixed in v2.1.302)",
+    "Anthropic — Claude Code `CHANGELOG.md`, through v2.1.332 (2026-07-28 negotiation by default; " +
+      "4,096-character instructions cap; read-only and idempotent tools retried and run in parallel)",
     "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md",
-    READ_OCTOBER,
+    READ_NOVEMBER,
   ),
   /** What a tool description is for, and why an error must be actionable to the model. */
   ANTHROPIC_TOOL_DESIGN: clause(
@@ -1054,11 +1188,12 @@ export const VENDOR = Object.freeze({
     READ_STATELESS,
   ),
   /**
-   * The one client documented to render `icons[]`, and the sourcing rule that decides whether
-   * yours load: same authority as the server for HTTP, `file://` for stdio, `data:` for anyone.
+   * The one client documented to render `icons[]` — VS Code's Local harness — and the sourcing rule
+   * that decides whether yours load: same authority as the server for HTTP, `file://` for stdio,
+   * `data:` for anyone. Whether the default Copilot harness renders them is not documented.
    */
   MICROSOFT_VSCODE_MCP: clause(
-    "Microsoft — VS Code MCP developer guide (`icons[]` since 1.105, and their sourcing)",
+    "Microsoft — VS Code MCP developer guide (`icons[]` since 1.105 on the Local harness, and their sourcing)",
     "https://code.visualstudio.com/api/extension-guides/ai/mcp",
     READ_STATELESS,
   ),
@@ -1096,46 +1231,75 @@ export const VENDOR = Object.freeze({
    * annotation row here describes extra friction — a confirmation, a lost auto-approval — and
    * friction is at least visible.
    *
-   * Kept apart from {@link MICROSOFT_VSCODE_ANNOTATIONS} deliberately, and not used to promote it
-   * (MCT02). That row is `moderate` because VS Code's own MCP guide states nothing about
-   * annotations, and that is still true: this is a different surface, documented by a different
-   * vendor team, and one surface's published behaviour is never evidence for another's.
+   * The same page makes code review's MCP use a **repository setting** — "Allow Copilot to use MCP
+   * tools when reviewing pull requests", enabled by default — so a repository that switched it off
+   * reaches no server at all, this one included.
+   *
+   * Kept apart from {@link MICROSOFT_VSCODE_ANNOTATIONS} deliberately (MCT02). VS Code documents its
+   * own annotation handling per harness, and neither harness excludes a tool for lacking the hint:
+   * this is a different surface, documented by a different vendor team, and one surface's published
+   * behaviour is never evidence for another's.
    */
   GITHUB_COPILOT_CODE_REVIEW_TOOLS: clause(
     "GitHub — Configure MCP servers for your repository (`annotations.readOnlyHint` required for " +
-      "code review; tools lacking it are excluded)",
+      "code review; tools lacking it are excluded; MCP use is a repository setting)",
     "https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/configure-mcp-servers",
-    READ_VENDOR_GATES,
+    READ_NOVEMBER,
   ),
   /**
    * Anthropic's connector review criteria — the clearest published statement of what Claude's gate
    * wants, and the source of four separate requirements this package asserts.
    *
    * Tool names are **64 characters or fewer**, not the specification's 128. Every tool carries a
-   * `title` and the applicable hint, and those "determine auto-permissions in Claude: read-only
-   * tools can run without per-call confirmation; destructive tools always prompt". A single tool
-   * accepting both safe and unsafe HTTP methods is **rejected** — a catch-all `api_request` with a
-   * `method` parameter is named explicitly, and "documenting safe versus unsafe operations within
-   * one tool's description does not satisfy this requirement". Descriptions are rejected when they
-   * instruct Claude rather than describe the tool.
+   * `title` and the applicable hint: "Claude can use these hints to decide when to ask the user for
+   * confirmation. Read-only tools can run without per-call confirmation, and destructive tools can
+   * require it. Whether they do can depend on the user's settings, the organization's settings,
+   * and the conversation's permission setting." So `destructiveHint` buys no guaranteed prompt — it
+   * is one input to a decision those settings also drive (see {@link ANTHROPIC_HOSTED_PERMISSIONS}).
+   * A single tool accepting both safe and unsafe HTTP methods is **rejected** — a catch-all
+   * `api_request` with a `method` parameter is named explicitly, and "documenting safe versus unsafe
+   * operations within one tool's description does not satisfy this requirement". Descriptions are
+   * rejected when they instruct Claude rather than describe the tool.
    */
   ANTHROPIC_REVIEW_CRITERIA: clause(
     "Anthropic — Connector review criteria (tool names, mandatory `title` plus hint, the " +
       "read/write split, and the description rejection list)",
     "https://claude.com/docs/connectors/building/review-criteria",
-    READ_VENDOR_SWEEP,
+    READ_NOVEMBER,
+  ),
+  /**
+   * How Claude's hosted surfaces gate a connector's tools: per tool, then per conversation mode.
+   *
+   * Each tool is set to Always allow, Needs approval, Always ask or Blocked, and the conversation
+   * runs in Manual, Auto or Skip. In **Auto** a Needs-approval tool "runs without asking you, unless
+   * an automated check flags the action as risky", and an Always-allow tool skips that check —
+   * except "a tool its connector marks as destructive … is still checked, or Claude asks you first".
+   * Auto is rolling out as the default on Pro, Max, Ultra and Team; Manual is the Enterprise
+   * default. The automated check "reviews each action for safety … and automatically blocks
+   * anything it determines to be unsafe", and Anthropic says it "can miss risky actions".
+   *
+   * The consequence for a server: **`destructiveHint: true` is what keeps a user's blanket Always
+   * allow from skipping the safety check**, so mark real destruction, and only real destruction.
+   */
+  ANTHROPIC_HOSTED_PERMISSIONS: clause(
+    "Anthropic — Get started with Claude Cowork (per-tool permissions, Manual / Auto / Skip, the " +
+      "automated safety check, and the destructive-tool exception)",
+    "https://support.claude.com/en/articles/13345190-get-started-with-claude-cowork",
+    READ_NOVEMBER,
   ),
   /**
    * OpenAI's developer-mode contract, and **the strictest annotation default in this file**:
    * "We respect the `readOnlyHint` tool annotation. Tools without this hint are treated as write
    * actions." The custom-server guide describes default write confirmation and conversation-scoped
-   * choices. Persistent app permissions are a separate control; see OPENAI_APP_PERMISSIONS.
+   * choices. Persistent app permissions are a separate control; see OPENAI_APP_PERMISSIONS. It also
+   * asks authors to "keep the first 512 characters self-contained" in the server's `instructions`.
    */
   OPENAI_DEVELOPER_MODE: clause(
     "OpenAI — Add custom MCP server (`readOnlyHint` respected; unhinted tools are writes; " +
-      "write confirmation is the default and approval memory is conversation-scoped)",
+      "write confirmation is the default and approval memory is conversation-scoped; the first " +
+      "512 characters of `instructions` self-contained)",
     "https://developers.openai.com/api/docs/guides/custom-mcp-server",
-    READ_OCTOBER,
+    READ_NOVEMBER,
   ),
   OPENAI_PLUGIN_ANNOTATIONS: clause(
     "OpenAI — Plugin guidelines, Correct annotation (three explicit boolean hints; honest effects; " +
@@ -1145,9 +1309,26 @@ export const VENDOR = Object.freeze({
   ),
   OPENAI_APP_PERMISSIONS: clause(
     "OpenAI — Admin controls, App action controls (Actions and Permissions are separate; " +
-      "Allow all actions does not override safety protections or authorization)",
+      "no permission level overrides safety protections or authorization)",
     "https://help.openai.com/en/articles/11509118-admin-controls-security-and-compliance-for-plugins-and-apps#app-action-controls",
     READ_OCTOBER,
+  ),
+  /**
+   * ChatGPT's permission levels for a plugin's tools, by their current names: **Always ask**,
+   * **Allow read-only tools**, **Allow low-risk tools** — "ChatGPT automatically approves low-risk
+   * actions. Higher-risk actions may require confirmation or be denied" — and **Allow all tools**,
+   * offered only for a specific app or connected account.
+   *
+   * A persistent **Always allow** on an approval card is a separate control, and it is withheld from
+   * managed-workspace members, from connections made available automatically, and from actions that
+   * need extra safety review; a finance plugin confirms each transaction even in a scheduled task.
+   * Whether new tools in a workspace arrive enabled is the workspace's setting.
+   */
+  OPENAI_PERMISSION_LEVELS: clause(
+    "OpenAI — Managing app permissions in ChatGPT (Always ask / Allow read-only tools / Allow " +
+      "low-risk tools / Allow all tools; the limits of a persistent Always allow)",
+    "https://help.openai.com/en/articles/20001495-managing-app-permissions-in-chatgpt",
+    READ_NOVEMBER,
   ),
   OPENAI_SCHEDULED_APPROVALS: clause(
     "OpenAI — Scheduled tasks, How do app permissions work with scheduled tasks? " +
@@ -1170,16 +1351,41 @@ export const VENDOR = Object.freeze({
   ),
   /**
    * The one documented hard tool cap in this file: "A chat request can have a maximum of 128 tools
-   * enabled at a time", failing the whole request above it.
+   * enabled at a time", failing the whole request above it — **on VS Code's Local harness**. The
+   * docs scope it there ("If a Local request reports Cannot have more than 128 tools per
+   * request…"); the Local harness is deprecated (1.146) with removal announced for February 2027,
+   * and the Copilot harness that is now the default documents no ceiling.
    *
    * It counts **every** tool in the request — the editor's built-ins, extension-contributed tools,
    * and every enabled MCP server — so it is a budget a server shares rather than one it owns. That
    * is why the figure informs advice and never an assertion about a server's own tool count.
+   *
+   * The same page carries VS Code's **permission levels**: *Manual* uses the approval settings,
+   * *Allow all* runs everything, and *Assisted* — Copilot harness only — "uses an LLM judge to
+   * assess each tool call. Calls that the judge does not approve require your confirmation." The
+   * judge's criteria are not published.
    */
   MICROSOFT_VSCODE_AGENT_TOOLS: clause(
-    "Microsoft — VS Code agent tools (the 128-tool per-request ceiling)",
+    "Microsoft — VS Code, Use tools with agents (the 128-tool per-request ceiling on the Local " +
+      "harness; Manual / Assisted / Allow all permission levels)",
     "https://code.visualstudio.com/docs/copilot/agents/agent-tools",
-    READ_VENDOR_SWEEP,
+    READ_NOVEMBER,
+  ),
+  /**
+   * VS Code's annotation handling, documented per harness in its MCP developer guide.
+   *
+   * Local harness: "`readOnlyHint` affects default pre-execution confirmation, and `openWorldHint`
+   * affects confirmation of tool results". Copilot sessions: "Don't assume every call prompts the
+   * user or that `readOnlyHint` bypasses approval. Tool annotations describe behavior, not
+   * permission grants." The Copilot runtime moved the same way: read-only tools from third-party
+   * servers "now follow your permission rules and prompt for approval when needed" (Copilot CLI
+   * 1.0.115).
+   */
+  MICROSOFT_VSCODE_ANNOTATIONS: clause(
+    "Microsoft — VS Code MCP developer guide (annotation handling per harness: Local confirms by " +
+      "`readOnlyHint`; Copilot sessions treat annotations as behaviour, not permission)",
+    "https://code.visualstudio.com/api/extension-guides/ai/mcp",
+    READ_NOVEMBER,
   ),
   /**
    * Why description text is scanned as an attack surface rather than read as guidance.
@@ -1237,7 +1443,7 @@ export const VENDOR = Object.freeze({
    * off-switch, see it accepted, and have it apply to nobody. A user's "my organization blocks your
    * server" and "my organization does not block it" are therefore both untrustworthy below that
    * version, and a deployment that looked permitted can start being refused on upgrade with nothing
-   * changing server-side. And from v2.1.277 an unreadable or unparseable `managed-mcp.json` **fails
+   * changing server-side. And from v2.1.271 an unreadable or unparseable `managed-mcp.json` **fails
    * closed**: exclusive MCP control is kept, so every server not delivered by the managed file
    * itself stops loading. That presents as a total MCP outage on one machine and has no server-side
    * cause to look for.
@@ -1266,9 +1472,15 @@ export const VENDOR = Object.freeze({
     READ_VENDOR_GATES,
   ),
   /**
-   * GitHub's organization MCP policy, and the fact that decides an enterprise support question:
-   * it is **off by default** for the Business and Enterprise subscribers it covers, and it does not
-   * apply to Free, Pro, Pro+ or Max at all.
+   * GitHub's organization MCP policy, and the fact that decides an enterprise support question: it
+   * covers Business and Enterprise subscribers, and does not apply to Free, Pro, Pro+ or Max at all.
+   *
+   * **"Off by default" is no longer safe to assume.** An unconfigured policy was set once to the
+   * enterprise's default for new features, so whether a given organization has MCP on depends on
+   * that setting. A managed allowlist also blocks any server whose URL or command holds an
+   * unresolved `${VAR}`, `strictPluginOnlyCustomization` (VS Code 1.146) can require
+   * plugin-delivered servers, and "Claude and Codex sessions run without Copilot's managed
+   * permission, sandbox, MCP, and plugin controls" (VS Code 1.147).
    *
    * "The server does not appear for one user in an organization and works for another" is a policy
    * symptom, not a server defect.
@@ -1276,19 +1488,39 @@ export const VENDOR = Object.freeze({
   GITHUB_COPILOT_MCP_POLICY: clause(
     "GitHub — Copilot MCP policy and the first-start trust dialog",
     "https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-for-organization/manage-policies",
-    READ_VENDOR_SWEEP,
+    READ_NOVEMBER,
   ),
   /**
-   * Cursor asks before invoking an MCP tool by default, and routes non-allowlisted calls through an
-   * Auto-review classifier that may allow, redirect, or ask.
+   * Cursor's approval default and its classifier.
    *
-   * Cursor's own framing of that classifier is worth carrying: it is an **approval convenience,
-   * not a security boundary**.
+   * "In Cursor 3.6 and above, the default **Auto-review** mode … lets allowlisted MCP tools run
+   * immediately and routes the rest through a safety classifier"; **Allowlist** keeps the older
+   * ask-first behaviour. The classifier leans toward allowing calls that "only draft, preview,
+   * plan, or read" and toward blocking ones that "send, post, publish, apply, or delete" — so a
+   * write's verb is read by the gate. Cursor's own framing is worth carrying: it is an **approval
+   * convenience, not a security boundary**. An enterprise's managed `permissions.json` carries an
+   * `mcpAllowlist` in `server:tool` form, and its sources "replace … They do not merge".
    */
   ANYSPHERE_CURSOR_MCP: clause(
-    "Cursor — MCP (approval default, and Auto-review over non-allowlisted calls)",
-    "https://docs.cursor.com/context/mcp",
-    READ_VENDOR_SWEEP,
+    "Cursor — MCP (Auto-review as the default from 3.6, the classifier's verb leaning, and the " +
+      "managed `mcpAllowlist`)",
+    "https://cursor.com/help/customization/mcp",
+    READ_NOVEMBER,
+  ),
+  /**
+   * The Cursor Agent SDK — **a second surface where an unannotated tool disappears.**
+   *
+   * An advertised connection "keeps each tool's description, schemas, and MCP annotations", and
+   * "In a dry-run session, read-only MCP tools run, Agent SDK stubs write tools, and tools without
+   * effect annotations are unavailable. A read-only tool gets the same transient retry as an
+   * authored read, and a tool with no effect annotation runs once." So an unannotated tool is
+   * invisible to an SDK agent's dry runs and evals, and never retried.
+   */
+  CURSOR_AGENT_SDK_CONNECTIONS: clause(
+    "Cursor — Agent SDK, MCP connections (dry runs stub writes and drop tools without effect " +
+      "annotations)",
+    "https://cursor.com/docs/agent-sdk/reference/connections",
+    READ_NOVEMBER,
   ),
   /**
    * Codex has per-server and per-tool MCP approval modes and an optional automatic reviewer.
@@ -1299,19 +1531,93 @@ export const VENDOR = Object.freeze({
     "https://learn.chatgpt.com/docs/config-file/config-reference",
     READ_OCTOBER,
   ),
+  /**
+   * How Codex registers with an MCP server's authorization server, from its MCP guide.
+   *
+   * A configured client ID wins. Otherwise Codex uses CIMD **when the server's metadata advertises
+   * CIMD and the `none` token-endpoint method and the callback is a supported loopback URL**, and
+   * DCR when it does not. With RFC 9207 issuer-bound responses it presents
+   * `https://chatgpt.com/oauth/codex/client.json` and the shared `/callback` path; otherwise a
+   * server-specific metadata document and `/callback/<callback_id>`. "Match the advertised loopback
+   * host and path exactly and accept the port selected at login."
+   */
+  OPENAI_CODEX_OAUTH: clause(
+    "OpenAI — Codex MCP guide (CIMD when the server advertises CIMD and `none`; the shared " +
+      "`/callback` with RFC 9207 issuer identification, a per-server document otherwise)",
+    "https://learn.chatgpt.com/docs/extend/mcp",
+    READ_NOVEMBER,
+  ),
+  /**
+   * Codex's live Client ID Metadata Document: a native public client — `application_type: native`,
+   * `token_endpoint_auth_method: none`, `redirect_uris` of `http://127.0.0.1/callback` and
+   * `http://localhost/callback` with no port, and only the authorization-code and refresh grants.
+   */
+  OPENAI_CODEX_CIMD: clause(
+    "OpenAI — Codex live Client ID Metadata Document",
+    "https://chatgpt.com/oauth/codex/client.json",
+    READ_NOVEMBER,
+  ),
+  /**
+   * What Codex's OAuth client does that its guide does not say, read from the tagged source
+   * (`openai/codex` `rust-v0.172.0`, and the `rmcp` revision it pins).
+   *
+   * - **`resource` is always sent** on the authorization and token requests: the discovered
+   *   protected-resource identifier, or the server URL when none was discovered. A configured
+   *   `oauth_resource` is appended on top of it.
+   * - **Scopes accumulate.** With none configured, the first request is the union of the challenge's
+   *   `scope` and the protected-resource `scopes_supported`; only when both are empty does it fall
+   *   back to the authorization server's whole `scopes_supported`. `offline_access` is appended when
+   *   the authorization server lists it. A later `insufficient_scope` re-authorization requests the
+   *   union of what was held and what was challenged.
+   * - **The callback binds `127.0.0.1`** on an ephemeral port.
+   * - **Discovery** tries, for an issuer with a path, the inserted OAuth document, the inserted and
+   *   then the appended OpenID document, and finally the root OAuth document; for a protected
+   *   resource, the challenge's `resource_metadata`, then the inserted, appended and root locations.
+   */
+  OPENAI_CODEX_OAUTH_SOURCE: clause(
+    "OpenAI — Codex `rust-v0.172.0` OAuth source and its pinned `rmcp` (resource always sent; " +
+      "cumulative scope selection; discovery order; `127.0.0.1` callback)",
+    "https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/rmcp-client/src/oauth_client_registration.rs",
+    READ_NOVEMBER,
+  ),
   GITHUB_COPILOT_RUNTIME_OAUTH: clause(
     "GitHub — Copilot CLI changelog (CIMD in 1.0.83, scope step-up in 1.0.85, " +
       "and headless `client_credentials` in 1.0.40)",
     "https://github.com/github/copilot-cli/blob/main/changelog.md",
     READ_OCTOBER,
   ),
-  CODEX_ANNOTATION_HANDLING: graded(
-    "OpenAI — MCP approval-mode configuration (annotation interpretation not established by this table)",
-    "https://learn.chatgpt.com/docs/config-file/config-reference",
-    READ_OCTOBER,
-    "moderate",
-    "the reference establishes configurable MCP approval modes, not how each mode interprets " +
-      "each annotation; do not infer concurrency or a hard block from this table",
+  /**
+   * What Codex does with a tool's annotations — documented, not reported.
+   *
+   * `readOnlyHint` runs a tool concurrently with other reads (since v0.134.0). A server's
+   * `default_tools_approval_mode = "writes"` prompts for every tool not marked read-only, and
+   * auto-review reviews "MCP or app tool calls that require approval based on their tool
+   * annotations". What is *not* established is a hard block for an arbitrary MCP server: the
+   * destructive and open-world switches that refuse a call are `apps.<id>` settings, not
+   * `mcp_servers` ones — see {@link CODEX_PROFILE_HARD_BLOCK}.
+   */
+  CODEX_ANNOTATION_HANDLING: clause(
+    "OpenAI — Codex MCP guide and changelog (`readOnlyHint` tools run concurrently since " +
+      "v0.134.0; `default_tools_approval_mode = writes` prompts for tools not marked read-only)",
+    "https://learn.chatgpt.com/docs/extend/mcp",
+    READ_NOVEMBER,
+  ),
+  /**
+   * Which MCP revision a stock Codex install speaks: the default client opens with `initialize`
+   * advertising `2025-06-18`, and the `mcp_2026_07_28` mode is an under-development feature, off
+   * by default (read in the tagged source, `rust-v0.172.0`).
+   *
+   * Its tool-list freshness is in the same source: `tools/list` runs once per connection,
+   * `notifications/tools/list_changed` is ignored unless the under-development
+   * `mcp_tool_list_changed` flag is on, and an in-memory catalog cache can hand a new thread a list
+   * up to 30 minutes old — which a server opts out of with
+   * `experimental["codex/tool-catalog-cache"].cacheable = false` in its initialize capabilities.
+   */
+  OPENAI_CODEX_PROTOCOL_MODES: clause(
+    "OpenAI — Codex `rust-v0.172.0` source (default client sends `initialize` with 2025-06-18; " +
+      "`mcp_2026_07_28` and `mcp_tool_list_changed` off by default; 30-minute tool-catalog cache)",
+    "https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/rmcp-client/src/protocol_mode.rs",
+    READ_NOVEMBER,
   ),
   /**
    * ChatGPT refuses some calls rather than offering them: for write or modify actions it "may ask
@@ -1329,22 +1635,6 @@ export const VENDOR = Object.freeze({
     "moderate",
     "vendor prose naming no threshold and no tool class — it says a block can happen, never when, " +
       "so no server can predict or test which of its tools this reaches",
-  ),
-  /**
-   * VS Code is **reported** to confirm every tool not marked `readOnlyHint: true`, and the
-   * JetBrains plugin has an open request to honour the hint the same way.
-   *
-   * Graded `moderate` because VS Code's own MCP developer guide states nothing about annotations.
-   * The practical advice is unchanged — publish them anyway, the cost is nil and two other clients
-   * act on them decisively — but it is advice, not a requirement this package may fail a run on.
-   */
-  MICROSOFT_VSCODE_ANNOTATIONS: graded(
-    "Microsoft — VS Code MCP servers (annotation handling, reported rather than documented)",
-    "https://code.visualstudio.com/docs/copilot/customization/mcp-servers",
-    READ_VENDOR_SWEEP,
-    "moderate",
-    "reported behaviour; VS Code's MCP developer guide states nothing about annotations, so the " +
-      "hint may be honoured, ignored, or changed without a note",
   ),
   /**
    * The reported aggregate ceiling on Claude's hosted surfaces: ~256 tools across **all** connected
@@ -1374,8 +1664,8 @@ export const VENDOR = Object.freeze({
    */
   CURSOR_TOOL_CEILING: graded(
     "Cursor — an undocumented tool ceiling, contested between ~40 and 80+",
-    "https://docs.cursor.com/context/mcp",
-    READ_VENDOR_SWEEP,
+    "https://cursor.com/docs/mcp",
+    READ_NOVEMBER,
     "thin",
     "two uncorroborated community figures that contradict each other, and no vendor statement — " +
       "quote neither 40 nor 80",
@@ -1396,19 +1686,55 @@ export const VENDOR = Object.freeze({
       "MCP servers have their own approval modes; app settings do not corroborate this old report",
   ),
   /**
-   * Whether Cursor and Grok read a tool's `annotations` at all.
+   * Whether Cursor's editor, CLI and Cloud Agents — and Grok — read a tool's `annotations` at all.
    *
-   * Recorded as a gap rather than filled by guess. A server publishes annotations regardless — the
-   * cost is nil and two clients act on them decisively — but nothing here may claim what these two
-   * do with them.
+   * Recorded as a gap rather than filled by guess. Cursor's Agent SDK is documented and has its own
+   * clause ({@link CURSOR_AGENT_SDK_CONNECTIONS}); nothing here may claim what the other Cursor
+   * surfaces do with the hints.
    */
   ANNOTATION_HANDLING_UNVERIFIED: graded(
-    "Cursor and Grok — whether a tool's `annotations` are read at all",
-    "https://docs.cursor.com/context/mcp",
-    READ_VENDOR_SWEEP,
+    "Cursor (editor, CLI, Cloud Agents) and Grok — whether a tool's `annotations` are read at all",
+    "https://cursor.com/docs/mcp",
+    READ_NOVEMBER,
     "unverified",
     "no vendor statement and no reproduced observation either way — publish annotations, and " +
       "assume nothing about what these clients do with them",
+  ),
+
+  // ---------------------------------------------------------------------------------------------
+  // Documented absences. Each records that a vendor's own page states nothing about one gate
+  // field, so a row saying "not documented" points at the page where it is absent rather than at
+  // another vendor's gap.
+  // ---------------------------------------------------------------------------------------------
+
+  CHATGPT_TOOL_CAP_UNDOCUMENTED: graded(
+    "OpenAI — Add custom MCP server (no tool-count ceiling stated, interactive or scheduled)",
+    "https://developers.openai.com/api/docs/guides/custom-mcp-server",
+    READ_NOVEMBER,
+    "unverified",
+    "the guide states no ceiling — which is not evidence that none exists",
+  ),
+  CODEX_TOOL_CAP_UNDOCUMENTED: graded(
+    "OpenAI — Codex MCP guide (no tool-count ceiling stated)",
+    "https://learn.chatgpt.com/docs/extend/mcp",
+    READ_NOVEMBER,
+    "unverified",
+    "the guide states no ceiling — which is not evidence that none exists",
+  ),
+  COPILOT_HARNESS_TOOL_CAP_UNVERIFIED: graded(
+    "Microsoft — VS Code, Use tools with agents (no ceiling stated for the Copilot harness)",
+    "https://code.visualstudio.com/docs/copilot/agents/agent-tools",
+    READ_NOVEMBER,
+    "unverified",
+    "the documented 128-tool ceiling is scoped to the Local harness; whether the Copilot harness " +
+      "enforces any is not stated, and it defers tools behind client-side search instead",
+  ),
+  COPILOT_CODE_REVIEW_CLASSIFIER_UNDOCUMENTED: graded(
+    "GitHub — Configure MCP servers for your repository (no tool-call classifier stated for code review)",
+    "https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/configure-mcp-servers",
+    READ_NOVEMBER,
+    "unverified",
+    "the page documents exclusion by annotation and nothing about a classifier either way",
   ),
 });
 

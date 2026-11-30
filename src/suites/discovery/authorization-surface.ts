@@ -354,6 +354,23 @@ function collectAdvisories(reading: DiscoveryReading): void {
     });
   }
 
+  if (stringList(as.token_endpoint_auth_methods_supported).includes("private_key_jwt")) {
+    advise(SCOPE, {
+      subject: "a second Claude client identity",
+      finding: "the authorization server lists `private_key_jwt` among its token-endpoint methods",
+      consequence:
+        "Claude's hosted surfaces may then present a second metadata document, whose URL ends in " +
+        "`/confidential_client`, and authenticate with an ES256 assertion signed by the key at " +
+        "its `jwks_uri` — always on Enterprise Managed Auth exchanges, and for some servers " +
+        "otherwise. Accept both `client_id` URLs, intersect each document's grants rather than " +
+        "rejecting unknown ones, and tell enterprise administrators before you add or remove " +
+        "`private_key_jwt`: it changes which client identity Claude presents, and an identity " +
+        "provider holding the old one stops signing users in. This family drives neither " +
+        "document; the OAuth family drives the public one.",
+      source: VENDOR.ANTHROPIC_CONFIDENTIAL_CIMD,
+    });
+  }
+
   // Stated every run: discovery being correct is not authorization working.
   advise(SCOPE, {
     subject: "what this family reached",

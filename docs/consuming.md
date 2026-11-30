@@ -77,6 +77,27 @@ export const target: McpTestTarget = {
 };
 ```
 
+### The minimal target, and what every server is held to
+
+`id`, `canonicalOrigin`, `mcpPath` and `deployment` are the whole required configuration. With
+nothing else declared, a target still runs the families that need no capability — `discovery`,
+`protocol` and `tool-surface` — and that is the baseline any Streamable-HTTP MCP server can be
+checked against:
+
+| The server… | Family | Fails or advises |
+|:---|:---|:---|
+| answers `server/discover`, advertising `2026-07-28` among its revisions | `protocol` | fails |
+| mints no `Mcp-Session-Id` for a stateless request | `protocol` | fails |
+| carries `resultType`, `ttlMs` and `cacheScope` on discovery, every list and `resources/read` | `protocol` | fails |
+| publishes every `inputSchema` as a JSON Schema object, and the same list in the same order on every connection | `protocol` | fails |
+| answers an unknown method with `-32601`, and an unknown tool as a protocol error | `protocol` | fails |
+| answers `401` with a Bearer challenge, and serves the metadata documents a client derives — when it uses authorization | `discovery` | fails |
+| annotates and titles every tool, inside the name and schema rules clients enforce | `tool-surface` | fails |
+| publishes `instructions`, identity, icons, descriptions and `listChanged`; still answers `initialize` | `protocol` | advises |
+
+`authorization` adds the OAuth family and `webMcp` the browser family. Neither raises the baseline
+for a server that has no use for it.
+
 ### The authorization capability, honestly
 
 `createAccountHolder` must produce a **real** signed-in user in the running server's storage and
@@ -148,11 +169,18 @@ defineClaudeDesktopSuite(target);
 defineClaudeCodeSuite(target);
 ```
 
+`defineCodexCliSuite` drives Codex — its CLI, app and IDE extension share one MCP client. Codex
+presents its published metadata document only when your authorization server advertises CIMD, the
+`none` token-endpoint method **and** RFC 9207 issuer identification; otherwise it registers
+dynamically or presents a server-specific document OpenAI does not publish. The suite drives the
+documented path and, when your server does not qualify for it, skips with an advisory saying which
+path Codex will take instead.
+
 ### The protocol family — `mcp-tests/protocol.test.ts`
 
 Asks what your server publishes, against revision `2026-07-28`: `server/discover`, no session,
-caching hints on every list, legal tool names, valid `inputSchema`s, a stable list across
-connections, and both error channels.
+caching hints on every list, valid `inputSchema`s, a stable list across connections, JSON-RPC's
+method-not-found for a method it does not define, and both error channels for tools.
 
 ```ts
 import { defineProtocolConformanceSuites } from "@oakzone/mcp-client-tests";
@@ -167,7 +195,10 @@ capability — so a gated server needs that block declared, and one without it s
 two ways out named rather than passing while looking at a `401`.
 
 The protocol family also registers `defineSkillsConformanceSuite`. It reads `server/discover` first
-and skips its assertions when `io.modelcontextprotocol/skills` is absent. An advertised extension
+and skips its assertions when `io.modelcontextprotocol/skills` is absent. Skills is a **Beta**
+extension, which may break under its identifier and marks each break with a `revision` in its
+settings; a server declaring any `revision` implements a text these assertions were not written
+against, so the suite skips and prints an advisory rather than judging it by the older one. An advertised extension
 must declare Resources and implement `skills/list` and `skills/get`; complete manifests need
 `resultType: "complete"`, non-negative integer `ttlMs`, and public/private `cacheScope`. The suite
 pages through the listing and reads each listed skill's manifest. It checks required frontmatter,
@@ -180,11 +211,12 @@ Core results now require a non-empty `resultType`, including list results. Cachi
 complete results; `input_required` intermediates and extension-specific result types are not judged
 by the core caching contract. Negotiated extensions can add result types.
 
-This family also prints **advisories** after its results: things the specification offers that your
-server does not publish — `instructions`, `icons[]`, tool descriptions, an `outputSchema`, a
-`listChanged` declaration — each with what it costs and the clause that offers it. **Advisories never
-fail a run.** Adopting a new version of this package can turn your run red only through a real
-requirement.
+This family also prints **advisories** after its results: things the specification offers or
+recommends that your server does not publish — `instructions` (and how much of them survives a
+client's truncation), `icons[]`, tool descriptions, an `outputSchema`, a `listChanged` declaration,
+tool names inside the recommended vocabulary, and the older revision default clients still open
+with — each with what it costs and the clause that offers it. **Advisories never fail a run.**
+Adopting a new version of this package can turn your run red only through a real requirement.
 
 ### The tool-surface family — `mcp-tests/tool-surface.test.ts`
 
@@ -240,7 +272,7 @@ ask, and the gates configured on the client that you can neither see nor fix.
 For ChatGPT plugins, this also reports missing explicit annotation booleans, writes that may pause
 scheduled Chat runs, destructive-action safeguards, and description wording that claims approval.
 See [ChatGPT scheduled writes](chatgpt-scheduled-writes.md) for the source-backed diagnosis and
-reproduction procedure. Allow all actions does not bypass safety protections; passing this suite
+reproduction procedure. No permission level, Allow all tools included, bypasses safety protections; passing this suite
 cannot certify unattended execution in ChatGPT.
 
 **Advice is graded, and the grade decides what can fail you.** Every clause carries how well

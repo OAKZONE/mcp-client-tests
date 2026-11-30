@@ -58,6 +58,7 @@ import {
 import { IETF, MCP, VENDOR, cite } from "../../harness/specifications.js";
 import {
   CHATGPT_PER_CONNECTION_REDIRECT_URI,
+  CHATGPT_TOKEN_ENDPOINT_SIGNING_ALG,
   chatgptClientIdMetadataUrl,
   chatgptDesktopProfile,
   chatgptRedirectUri,
@@ -71,20 +72,35 @@ import type { VendorProfile } from "../../harness/vendor-profile.js";
  * authorization server fetches that set and verifies the assertion against it. The harness plays
  * both halves, so the key is generated per run and the public half is published as the client's
  * `jwks_uri`.
+ *
+ * **RSA, because that is what ChatGPT signs with.** Its live document declares
+ * `token_endpoint_auth_signing_alg: "RS256"`. Signing with any other algorithm would fail an
+ * authorization server that accepts exactly what ChatGPT sends — a harness artefact reported as a
+ * consumer finding (MCT05).
  */
 async function createClientSigningKey(): Promise<{
   readonly privateKey: CryptoKey;
   readonly publicJwk: JsonWebKey & { kid: string };
 }> {
   const pair = await crypto.subtle.generateKey(
-    { name: "ECDSA", namedCurve: "P-256" },
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
     true,
     ["sign", "verify"],
   );
   const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
   return {
     privateKey: pair.privateKey,
-    publicJwk: { ...publicJwk, kid: "chatgpt-conformance-key", use: "sig", alg: "ES256" },
+    publicJwk: {
+      ...publicJwk,
+      kid: "chatgpt-conformance-key",
+      use: "sig",
+      alg: CHATGPT_TOKEN_ENDPOINT_SIGNING_ALG,
+    },
   };
 }
 
@@ -238,6 +254,41 @@ describe.skipIf(!mcpTarget.authorization)("ChatGPT connector conformance", () =>
   });
 
   describe("client identity", () => {
+    it("accepts ChatGPT's metadata document, including a grant the server may not offer", async () => {
+      // Its own test so the cause is named. Every other test in this suite authorizes through the
+      // same document, so a server refusing it fails all of them — under titles that point at
+      // redirects or signing rather than at the document.
+      let refusal: string | undefined;
+      try {
+        await completeAuthorization({
+          target,
+          profile,
+          discovered,
+          session,
+          resource: String(discovered.protectedResource.resource),
+          scope: selectedScope(profile, discovered),
+          sessionCookieName: holder.sessionCookieName,
+          sessionCookieValue: holder.sessionCookieValue,
+          ...consentControls(authorization),
+        });
+      } catch (error) {
+        refusal = error instanceof Error ? error.message : String(error);
+      }
+
+      expect(
+        refusal ?? "authorized",
+        cite(
+          IETF.CIMD_GRANT_INTERSECTION,
+          "ChatGPT's live metadata document lists `grant_types` of `authorization_code`, " +
+            "`refresh_token` and `urn:ietf:params:oauth:grant-type:jwt-bearer`. An authorization " +
+            "server intersects that list with what it supports and refuses only an empty " +
+            "intersection — so a server that does not offer the JWT-bearer grant must still " +
+            "authorize this client. If the refusal above names the document or `invalid_client`, " +
+            "the server is rejecting the whole document over one grant it does not support.",
+        ),
+      ).toBe("authorized");
+    });
+
     it("registers the per-connection callback ChatGPT presents", async () => {
       const completed = await completeAuthorization({
         target,

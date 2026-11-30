@@ -1,17 +1,29 @@
 # ChatGPT Chat: diagnosing scheduled MCP writes
 
-Research checked 2026-10-19. This guide concerns scheduled tasks in **Chat** using
-MCP-backed plugins. Work, Workspace Agents, Codex automations and the Responses
-API have different controls. The package does not run ChatGPT or certify its
-safety decisions.
+Research checked 2026-10-19; permission levels and Always allow re-checked 2026-11-30.
+This guide concerns scheduled tasks in **Chat** using MCP-backed plugins. Work,
+Workspace Agents, Codex automations and the Responses API have different
+controls. The package does not run ChatGPT or certify its safety decisions.
 
 ## What the documentation establishes
 
-**Allow all is not an execution guarantee.** Workspace action enablement and
-approval permissions are separate. OpenAI documents that permissions do not
-override safety protections, source authorization or workspace restrictions.
-Check which control says “all” before interpreting it as persistent approval.
+**No permission level is an execution guarantee.** The levels are named
+**Always ask**, **Allow read-only tools**, **Allow low-risk tools** and — for a
+specific app or account only — **Allow all tools**. Under low-risk approval,
+"higher-risk actions may require confirmation or be denied". Workspace action
+enablement and approval permissions are separate, and OpenAI documents that
+permissions do not override safety protections, source authorization or
+workspace restrictions. Check which control says “all” before interpreting it
+as persistent approval.
+[Managing app permissions](https://help.openai.com/en/articles/20001495-managing-app-permissions-in-chatgpt),
 [OpenAI app action controls](https://help.openai.com/en/articles/11509118-admin-controls-security-and-compliance-for-plugins-and-apps)
+
+**A persistent Always allow is not available to everyone.** The Always allow on
+an approval card is withheld from managed-workspace members, from connections
+made available automatically, and from actions needing extra safety review.
+A finance plugin confirms each transaction, including in a scheduled task. If
+the affected user is in a managed workspace, a recurring approval is the
+documented behaviour, not a fault.
 
 A scheduled task can pause when a write needs review. The documentation does not
 promise that approving one custom MCP write authorizes later scheduled Chat

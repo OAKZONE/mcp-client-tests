@@ -86,24 +86,36 @@ const SWEEP = "2026-09-05 vendor sweep";
 const GATE_SWEEP = "2026-09-22 vendor sweep";
 
 /**
+ * The sweep that re-read every row against the agent toolkit's v0.80.0 knowledge base.
+ *
+ * A row carries it only when that sweep moved or re-confirmed one of its fields; a row it did not
+ * reopen keeps its older stamp.
+ */
+const NOVEMBER_SWEEP = "2026-11-30 vendor sweep";
+
+/**
  * Claude's hosted surfaces — claude.ai, Claude Desktop, and Cowork.
  *
- * The surface where annotations buy the most and where the catalog ceiling is least established.
+ * The surface where annotations decide whether a safety check runs, and where the catalog ceiling
+ * is least established.
  */
 export const claudeHostedGate: ClientGate = Object.freeze({
   id: "claude-hosted",
   displayName: "Claude — claude.ai, Desktop, Cowork",
-  verifiedAgainst: SWEEP,
+  verifiedAgainst: NOVEMBER_SWEEP,
   usesAnnotations: {
     statement:
-      "Yes. The hints 'determine auto-permissions in Claude: read-only tools can run without " +
-      "per-call confirmation; destructive tools always prompt.'",
+      "Yes. 'Read-only tools can run without per-call confirmation, and destructive tools can " +
+      "require it. Whether they do can depend on the user's settings, the organization's " +
+      "settings, and the conversation's permission setting.'",
     source: VENDOR.ANTHROPIC_REVIEW_CRITERIA,
   },
   unannotatedConsequence: {
     statement:
-      "forfeits auto-permission — it never becomes a tool the user can let run without confirming",
-    source: VENDOR.ANTHROPIC_REVIEW_CRITERIA,
+      "is read as potentially destructive, so an Always allow the user grants it is still " +
+      "checked in Auto mode or asked about — it never gets the benefit of the doubt a read-only " +
+      "hint buys",
+    source: VENDOR.ANTHROPIC_HOSTED_PERMISSIONS,
   },
   toolCap: {
     statement:
@@ -114,12 +126,17 @@ export const claudeHostedGate: ClientGate = Object.freeze({
   },
   approvalDefault: {
     statement:
-      "per tool, user-set, defaulting to ask, with a per-tool Always allow in connector settings",
-    source: VENDOR.ANTHROPIC_REVIEW_CRITERIA,
+      "per tool — Always allow, Needs approval, Always ask or Blocked — then per conversation " +
+      "mode; Auto is rolling out as the default on Pro, Max, Ultra and Team, where a " +
+      "Needs-approval tool runs unless the automated check flags it, and Manual is the " +
+      "Enterprise default",
+    source: VENDOR.ANTHROPIC_HOSTED_PERMISSIONS,
   },
   classifier: {
-    statement: "none documented for the chat surfaces",
-    source: VENDOR.ANNOTATION_HANDLING_UNVERIFIED,
+    statement:
+      "yes — in Auto mode an automated check 'reviews each action for safety … and automatically " +
+      "blocks anything it determines to be unsafe', and Anthropic says it 'can miss risky actions'",
+    source: VENDOR.ANTHROPIC_HOSTED_PERMISSIONS,
   },
   adminOffSwitch: {
     statement:
@@ -133,13 +150,15 @@ export const claudeHostedGate: ClientGate = Object.freeze({
 export const claudeCodeGate: ClientGate = Object.freeze({
   id: "claude-code",
   displayName: "Claude Code",
-  verifiedAgainst: SWEEP,
+  verifiedAgainst: SWEEP + "; annotation-driven retries and parallelism added from the " + NOVEMBER_SWEEP,
   usesAnnotations: {
     statement:
-      "Yes, and it honours two `_meta` keys besides — `anthropic/requiresUserInteraction` prompts " +
-      "on every call in every permission mode, and `anthropic/maxResultSizeChars` raises a tool's " +
-      "result threshold",
-    source: VENDOR.ANTHROPIC_CLAUDE_CODE_MCP,
+      "Yes — for approval, and since v2.1.307 for execution too: only read-only or idempotent " +
+      "tools are retried after a dropped connection, and read-only tools run in parallel with " +
+      "other reads. It honours two `_meta` keys besides — `anthropic/requiresUserInteraction` " +
+      "prompts on every call in every permission mode, and `anthropic/maxResultSizeChars` raises " +
+      "a tool's result threshold",
+    source: VENDOR.ANTHROPIC_CLAUDE_CODE_CHANGELOG,
   },
   unannotatedConsequence: {
     statement:
@@ -180,7 +199,9 @@ export const claudeCodeGate: ClientGate = Object.freeze({
 export const chatgptGate: ClientGate = Object.freeze({
   id: "chatgpt",
   displayName: "ChatGPT Chat — interactive",
-  verifiedAgainst: "2026-10-19 custom MCP guide, plugin guidelines and Help Center app action controls",
+  verifiedAgainst:
+    "2026-10-19 custom MCP guide, plugin guidelines and Help Center app action controls; " +
+    "permission levels re-read in the " + NOVEMBER_SWEEP,
   usesAnnotations: {
     statement:
       "Yes. 'We respect the `readOnlyHint` tool annotation. Tools without this hint are treated " +
@@ -195,13 +216,14 @@ export const chatgptGate: ClientGate = Object.freeze({
   },
   toolCap: {
     statement: "not documented",
-    source: VENDOR.ANNOTATION_HANDLING_UNVERIFIED,
+    source: VENDOR.CHATGPT_TOOL_CAP_UNDOCUMENTED,
   },
   approvalDefault: {
     statement:
-      "app Permissions control prompting separately from enabled Actions; Allow all actions, " +
-      "where available, does not override provider authorization, workspace policy or safety protections",
-    source: VENDOR.OPENAI_APP_PERMISSIONS,
+      "permission levels Always ask, Allow read-only tools, Allow low-risk tools and — for a " +
+      "specific app or account only — Allow all tools; none overrides provider authorization, " +
+      "workspace policy or safety protections",
+    source: VENDOR.OPENAI_PERMISSION_LEVELS,
   },
   classifier: {
     statement:
@@ -210,8 +232,9 @@ export const chatgptGate: ClientGate = Object.freeze({
   },
   adminOffSwitch: {
     statement:
-      "workspace app access, role access and enabled Actions; Workspace Agent builder controls " +
-      "belong to a different surface",
+      "workspace app access, role access and enabled Actions — and the workspace's own setting " +
+      "decides whether new tools arrive enabled; Workspace Agent builder controls belong to a " +
+      "different surface",
     source: VENDOR.OPENAI_APP_PERMISSIONS,
   },
 });
@@ -235,7 +258,7 @@ export const chatgptScheduledChatGate: ClientGate = Object.freeze({
   },
   toolCap: {
     statement: "not documented for scheduled Chat runs",
-    source: VENDOR.ANNOTATION_HANDLING_UNVERIFIED,
+    source: VENDOR.CHATGPT_TOOL_CAP_UNDOCUMENTED,
   },
   approvalDefault: {
     statement: "actions needing approval pause the task until reviewed; writes may need approval",
@@ -246,24 +269,87 @@ export const chatgptScheduledChatGate: ClientGate = Object.freeze({
     source: VENDOR.OPENAI_RISKY_ACTIONS_BLOCKED,
   },
   adminOffSwitch: {
-    statement: "workspace app availability, persistent permissions and permitted actions",
-    source: VENDOR.OPENAI_SCHEDULED_APPROVALS,
+    statement:
+      "workspace app availability, persistent permissions and permitted actions — and a " +
+      "persistent Always allow is withheld from managed-workspace members, automatically " +
+      "available connections and actions needing extra safety review, while a finance plugin " +
+      "confirms each transaction even in a scheduled task",
+    source: VENDOR.OPENAI_PERMISSION_LEVELS,
   },
 });
 
-/** VS Code Copilot — the one documented hard cap, and an off-by-default enterprise switch. */
+/**
+ * VS Code Copilot on its default harness — the Copilot harness, the runtime VS Code shares with the
+ * Copilot CLI and app, and the default for new sessions since VS Code 1.143.
+ *
+ * The export keeps its name because it still describes what a user of "VS Code Copilot" gets by
+ * default. The deprecated Local harness disagrees with it on annotations and on the tool cap, so it
+ * has its own row (MCT02): {@link vscodeLocalHarnessGate}.
+ */
 export const vscodeCopilotGate: ClientGate = Object.freeze({
   id: "vscode-copilot",
-  displayName: "VS Code Copilot",
-  verifiedAgainst: SWEEP,
+  displayName: "VS Code Copilot — Copilot harness (also the Copilot CLI and app)",
+  verifiedAgainst: NOVEMBER_SWEEP,
   usesAnnotations: {
     statement:
-      "reported to confirm everything not marked `readOnlyHint: true`, though the MCP developer " +
-      "guide states nothing about annotations",
+      "as behaviour, not permission — 'Don't assume every call prompts the user or that " +
+      "`readOnlyHint` bypasses approval. Tool annotations describe behavior, not permission " +
+      "grants'; third-party read-only tools follow the user's permission rules",
     source: VENDOR.MICROSOFT_VSCODE_ANNOTATIONS,
   },
   unannotatedConsequence: {
-    statement: "is reported to confirm on every call",
+    statement:
+      "follows the user's permission rules like any other tool — no documented exclusion, and no " +
+      "documented exemption either",
+    source: VENDOR.MICROSOFT_VSCODE_ANNOTATIONS,
+  },
+  toolCap: {
+    statement:
+      "no ceiling documented; tools are deferred behind client-side search, so a description's " +
+      "wording decides whether a tool is found more than the count does",
+    source: VENDOR.COPILOT_HARNESS_TOOL_CAP_UNVERIFIED,
+  },
+  approvalDefault: {
+    statement:
+      "permission levels Manual (the approval settings), Assisted and Allow all; an admin can " +
+      "permit Assisted while blocking Allow all",
+    source: VENDOR.MICROSOFT_VSCODE_AGENT_TOOLS,
+  },
+  classifier: {
+    statement:
+      "yes, at the Assisted level — 'an LLM judge to assess each tool call. Calls that the judge " +
+      "does not approve require your confirmation'; its criteria are not published",
+    source: VENDOR.MICROSOFT_VSCODE_AGENT_TOOLS,
+  },
+  adminOffSwitch: {
+    statement:
+      "an organization MCP policy covering Business and Enterprise only — not reliably off by " +
+      "default, since an unconfigured policy took the enterprise's new-features default — plus " +
+      "managed allowlists that block any server whose URL holds an unresolved `${VAR}`; 'the " +
+      "server is invisible for one user and works for another' is a policy symptom, not a defect",
+    source: VENDOR.GITHUB_COPILOT_MCP_POLICY,
+  },
+});
+
+/**
+ * VS Code's Local harness — deprecated in 1.146, with removal announced for February 2027, and the
+ * surface the 128-tool ceiling belongs to.
+ *
+ * Kept while it ships, because a user who has not moved still runs it, and its contract differs
+ * from {@link vscodeCopilotGate} on the two fields a server can act on.
+ */
+export const vscodeLocalHarnessGate: ClientGate = Object.freeze({
+  id: "vscode-local-harness",
+  displayName: "VS Code Copilot — Local harness (deprecated)",
+  verifiedAgainst: NOVEMBER_SWEEP,
+  usesAnnotations: {
+    statement:
+      "Yes — '`readOnlyHint` affects default pre-execution confirmation, and `openWorldHint` " +
+      "affects confirmation of tool results'",
+    source: VENDOR.MICROSOFT_VSCODE_ANNOTATIONS,
+  },
+  unannotatedConsequence: {
+    statement: "is confirmed before it runs, by default, like every tool not marked read-only",
     source: VENDOR.MICROSOFT_VSCODE_ANNOTATIONS,
   },
   toolCap: {
@@ -280,23 +366,20 @@ export const vscodeCopilotGate: ClientGate = Object.freeze({
     source: VENDOR.MICROSOFT_VSCODE_AGENT_TOOLS,
   },
   classifier: {
-    statement: "no tool-call classifier documented",
-    source: VENDOR.ANNOTATION_HANDLING_UNVERIFIED,
+    statement: "none — the Assisted level's judge is Copilot-harness only",
+    source: VENDOR.MICROSOFT_VSCODE_AGENT_TOOLS,
   },
   adminOffSwitch: {
-    statement:
-      "an organization MCP policy that is **off by default** for the Business and Enterprise " +
-      "subscribers it covers, and does not apply to Free, Pro, Pro+ or Max at all — so 'the " +
-      "server is invisible for one user and works for another' is a policy symptom, not a defect",
+    statement: "the same organization MCP policy and managed allowlists as the Copilot harness",
     source: VENDOR.GITHUB_COPILOT_MCP_POLICY,
   },
 });
 
-/** Cursor — a documented classifier, an undocumented and contested ceiling. */
+/** Cursor's editor, CLI and Cloud Agents — a documented classifier, a contested ceiling. */
 export const cursorGate: ClientGate = Object.freeze({
   id: "cursor",
   displayName: "Cursor",
-  verifiedAgainst: SWEEP,
+  verifiedAgainst: NOVEMBER_SWEEP,
   usesAnnotations: {
     statement: "not established either way",
     source: VENDOR.ANNOTATION_HANDLING_UNVERIFIED,
@@ -312,42 +395,91 @@ export const cursorGate: ClientGate = Object.freeze({
     source: VENDOR.CURSOR_TOOL_CEILING,
   },
   approvalDefault: {
-    statement: "asks before invoking an MCP tool",
+    statement:
+      "from Cursor 3.6, Auto-review: allowlisted tools run immediately and the rest go to a " +
+      "safety classifier; the Allowlist mode keeps the older ask-first behaviour",
     source: VENDOR.ANYSPHERE_CURSOR_MCP,
   },
   classifier: {
     statement:
-      "yes — Auto-review sends non-allowlisted calls to a classifier that may allow, redirect, or " +
-      "ask, which Cursor's own documentation calls an approval convenience rather than a security " +
-      "boundary",
+      "yes — it leans toward allowing calls that 'only draft, preview, plan, or read' and toward " +
+      "blocking ones that 'send, post, publish, apply, or delete', so a write's verb is read; " +
+      "Cursor calls it an approval convenience rather than a security boundary",
     source: VENDOR.ANYSPHERE_CURSOR_MCP,
   },
   adminOffSwitch: {
-    statement: "enterprise command and URL patterns, plus per-server tool allowlists",
+    statement:
+      "a managed `mcpAllowlist` in `server:tool` form, whose sources replace one another rather " +
+      "than merge, plus enterprise command and URL patterns",
     source: VENDOR.ANYSPHERE_CURSOR_MCP,
   },
 });
 
-/** Codex CLI — where an honest `destructiveHint` may cost the most, if the report holds. */
+/**
+ * The Cursor Agent SDK — **a surface that drops an unannotated tool from dry runs.**
+ *
+ * Its own row rather than a field on {@link cursorGate} (MCT02): the editor documents nothing about
+ * annotations, and the SDK documents acting on them decisively.
+ */
+export const cursorAgentSdkGate: ClientGate = Object.freeze({
+  id: "cursor-agent-sdk",
+  displayName: "Cursor Agent SDK",
+  verifiedAgainst: NOVEMBER_SWEEP,
+  usesAnnotations: {
+    statement:
+      "Yes — a connection keeps each tool's annotations; in a dry run read-only tools run and " +
+      "write tools are stubbed",
+    source: VENDOR.CURSOR_AGENT_SDK_CONNECTIONS,
+  },
+  unannotatedConsequence: {
+    statement:
+      "**is unavailable in a dry-run session** and runs only once — never retried — elsewhere",
+    source: VENDOR.CURSOR_AGENT_SDK_CONNECTIONS,
+  },
+  toolCap: {
+    statement: "whatever the developer's connection advertises",
+    source: VENDOR.CURSOR_AGENT_SDK_CONNECTIONS,
+  },
+  approvalDefault: {
+    statement:
+      "no end-user approval prompt documented — the developer's code runs the agent, and a dry " +
+      "run stubs writes instead of asking",
+    source: VENDOR.CURSOR_AGENT_SDK_CONNECTIONS,
+  },
+  classifier: {
+    statement: "none documented",
+    source: VENDOR.CURSOR_AGENT_SDK_CONNECTIONS,
+  },
+  adminOffSwitch: {
+    statement: "the developer's own code",
+    source: VENDOR.CURSOR_AGENT_SDK_CONNECTIONS,
+  },
+});
+
+/** Codex CLI — annotations decide concurrency and, under the `writes` mode, the prompt. */
 export const codexCliGate: ClientGate = Object.freeze({
   id: "codex-cli",
   displayName: "Codex CLI",
-  verifiedAgainst: SWEEP + "; approval configuration re-read 2026-10-19 against the official Configuration Reference",
+  verifiedAgainst: SWEEP + "; approval configuration re-read 2026-10-19; annotation handling and " +
+    "tool-list freshness re-read in the " + NOVEMBER_SWEEP,
   usesAnnotations: {
     statement:
-      "annotation handling is not established by the current approval-mode table; MCP approval " +
-      "modes are configurable per server and per tool",
+      "Yes — `readOnlyHint` tools run concurrently with other reads, and a server's " +
+      "`default_tools_approval_mode = writes` prompts for every tool not marked read-only",
     source: VENDOR.CODEX_ANNOTATION_HANDLING,
   },
   unannotatedConsequence: {
     statement:
-      "depends on the configured MCP approval mode; app-only destructive/open-world blocking " +
-      "settings do not establish a hard block for an arbitrary MCP server",
-    source: VENDOR.OPENAI_CODEX_MCP,
+      "runs serially, and is prompted for under the `writes` approval mode; app-only " +
+      "destructive/open-world blocking settings do not establish a hard block for an arbitrary " +
+      "MCP server",
+    source: VENDOR.CODEX_ANNOTATION_HANDLING,
   },
   toolCap: {
-    statement: "not documented",
-    source: VENDOR.ANNOTATION_HANDLING_UNVERIFIED,
+    statement:
+      "not documented — and the list is fetched once per connection, with `list_changed` ignored " +
+      "by default and an in-memory catalog up to 30 minutes old",
+    source: VENDOR.CODEX_TOOL_CAP_UNDOCUMENTED,
   },
   approvalDefault: {
     statement: "follows approval policy and per-server/per-tool MCP approval modes",
@@ -410,14 +542,14 @@ export const messagesApiGate: ClientGate = Object.freeze({
  * the run, so it raises no error, reaches no prompt, and produces no request the server could log —
  * the operator sees "the server does not work" with nothing anywhere to debug.
  *
- * Its own row rather than a field on {@link vscodeCopilotGate}, per MCT02. They are two surfaces of
- * one vendor that disagree on the only question this row exists to answer: the local extension is
- * *reported* to confirm an unannotated tool, and code review *documents* dropping it.
+ * Its own row rather than a field on {@link vscodeCopilotGate}, per MCT02. They are surfaces of one
+ * vendor that disagree on the only question this row exists to answer: the editor's harnesses
+ * confirm or rule-check an unannotated tool, and code review *documents* dropping it.
  */
 export const copilotCodeReviewGate: ClientGate = Object.freeze({
   id: "copilot-code-review",
   displayName: "GitHub Copilot code review",
-  verifiedAgainst: GATE_SWEEP,
+  verifiedAgainst: GATE_SWEEP + "; repository MCP setting added from the " + NOVEMBER_SWEEP,
   usesAnnotations: {
     statement:
       "requires `annotations.readOnlyHint: true` on every tool in the `tools/list` response — the " +
@@ -445,13 +577,14 @@ export const copilotCodeReviewGate: ClientGate = Object.freeze({
   },
   classifier: {
     statement: "no tool-call classifier documented",
-    source: VENDOR.ANNOTATION_HANDLING_UNVERIFIED,
+    source: VENDOR.COPILOT_CODE_REVIEW_CLASSIFIER_UNDOCUMENTED,
   },
   adminOffSwitch: {
     statement:
-      "the same organization MCP policy that governs the other Copilot surfaces, off by default " +
-      "for the subscriptions it covers",
-    source: VENDOR.GITHUB_COPILOT_MCP_POLICY,
+      "a repository setting — 'Allow Copilot to use MCP tools when reviewing pull requests', " +
+      "enabled by default — on top of the organization MCP policy that governs the other Copilot " +
+      "surfaces",
+    source: VENDOR.GITHUB_COPILOT_CODE_REVIEW_TOOLS,
   },
 });
 
@@ -462,16 +595,19 @@ export const copilotCodeReviewGate: ClientGate = Object.freeze({
  * consequences they can do something about first, and ends on the one that proves the point:
  * a surface where nothing will ask.
  *
- * Code review leads because exclusion outranks every other consequence in the list: the surfaces
- * below it make a tool harder to run, and that one makes it absent.
+ * The surfaces that exclude an unannotated tool lead, because exclusion outranks every other
+ * consequence in the list: the surfaces below them make a tool harder to run, and those make it
+ * absent.
  */
 export const CLIENT_GATES: readonly ClientGate[] = Object.freeze([
   copilotCodeReviewGate,
+  cursorAgentSdkGate,
   chatgptGate,
   chatgptScheduledChatGate,
   claudeHostedGate,
   claudeCodeGate,
   vscodeCopilotGate,
+  vscodeLocalHarnessGate,
   codexCliGate,
   cursorGate,
   messagesApiGate,

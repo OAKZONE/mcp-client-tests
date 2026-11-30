@@ -143,8 +143,9 @@ export function defineWebMcpExecutionSuite(
         problems,
         cite(
           WEBMCP.INPUT_SCHEMA_SHAPE,
-          "The current draft makes inputSchema optional and exposes it as an object. An omitted " +
-            "schema is conforming. A provided schema must be readable; older Chrome's string " +
+          "The current draft types `Tool.inputSchema` as an optional object, reported as `null` " +
+            "when the page provided none. An omitted schema is conforming, in either form. A " +
+            "provided schema must be readable; older Chrome's string " +
             "encoding is normalized for compatibility and recorded in the advisories.",
         ),
       ).toEqual([]);

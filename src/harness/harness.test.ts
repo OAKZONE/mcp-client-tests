@@ -34,7 +34,9 @@ import {
   cachingHintsProblem,
   declaredExtensions,
   duplicateToolNames,
+  extensionRevision,
   iconSourcingProblem,
+  isClosedObjectSchema,
   iconThemeCoverageProblem,
   inputSchemaProblem,
   publishedIcons,
@@ -50,6 +52,7 @@ import {
   chatgptClientIdMetadataUrl,
   chatgptRedirectUri,
 } from "../profiles/chatgpt-desktop.js";
+import { codexCliProfile } from "../profiles/codex-cli.js";
 import {
   declarativeToolProblem,
   declarativeWebMcpTools,
@@ -95,6 +98,7 @@ import { cite, offers, reports, IETF, MCP, VENDOR } from "./specifications.js";
 import {
   annotationProblem,
   concealedInstructionProblem,
+  compositionBranchProblem,
   contradictoryHintProblem,
   instructionShapedDescription,
   mixedReadWriteProblem,
@@ -580,6 +584,50 @@ describe("advertisedVersions", () => {
 
   it("reports none when the result advertises none, rather than inventing one", () => {
     expect(advertisedVersions({ capabilities: {} })).toEqual([]);
+  });
+});
+
+describe("isClosedObjectSchema", () => {
+  it("recognizes a root that refuses undeclared properties, by either closing keyword", () => {
+    expect(isClosedObjectSchema({ type: "object", additionalProperties: false })).toBe(true);
+    expect(isClosedObjectSchema({ type: "object", unevaluatedProperties: false })).toBe(true);
+  });
+
+  it("treats an open or absent schema as open, because a new field cannot break it", () => {
+    expect(isClosedObjectSchema({ type: "object" })).toBe(false);
+    expect(isClosedObjectSchema({ type: "object", additionalProperties: true })).toBe(false);
+    expect(isClosedObjectSchema({ type: "object", additionalProperties: { type: "string" } })).toBe(false);
+    expect(isClosedObjectSchema(undefined)).toBe(false);
+  });
+
+  it("reads only the root, where a result's top-level fields are validated", () => {
+    expect(
+      isClosedObjectSchema({
+        type: "object",
+        properties: { nested: { type: "object", additionalProperties: false } },
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("extensionRevision", () => {
+  const skills = "io.modelcontextprotocol/skills";
+
+  it("reads the revision a Beta extension declares in its settings object", () => {
+    expect(
+      extensionRevision({ extensions: { [skills]: { revision: "2", directoryRead: true } } }, skills),
+    ).toBe("2");
+  });
+
+  it("reports none when the settings carry no revision, which means the initial one", () => {
+    expect(extensionRevision({ extensions: { [skills]: {} } }, skills)).toBeUndefined();
+  });
+
+  it("reports none for an undeclared extension or a shape no conforming server sends", () => {
+    expect(extensionRevision({ extensions: {} }, skills)).toBeUndefined();
+    expect(extensionRevision({ extensions: [skills] }, skills)).toBeUndefined();
+    expect(extensionRevision({ extensions: { [skills]: { revision: 2 } } }, skills)).toBeUndefined();
+    expect(extensionRevision(undefined, skills)).toBeUndefined();
   });
 });
 
@@ -1491,6 +1539,38 @@ describe("rootSchemaCombinatorProblem", () => {
   });
 });
 
+describe("compositionBranchProblem", () => {
+  it("accepts the shape the schema reference recommends: root properties, presence-only branches", () => {
+    expect(
+      compositionBranchProblem({
+        type: "object",
+        properties: { id: { type: "string" }, slug: { type: "string" } },
+        oneOf: [{ required: ["id"], description: "by id" }, { required: ["slug"] }],
+      }),
+    ).toBeUndefined();
+  });
+
+  it("names each branch that constrains a value, and the keywords it uses", () => {
+    const problem = compositionBranchProblem({
+      oneOf: [
+        { required: ["id"] },
+        { type: "object", properties: { slug: { type: "string" } } },
+      ],
+      anyOf: [{ minProperties: 1 }],
+    });
+
+    expect(problem).toContain("`oneOf[1]` carries `type`, `properties`");
+    expect(problem).toContain("`anyOf[0]` carries `minProperties`");
+    expect(problem).not.toContain("oneOf[0]");
+  });
+
+  it("leaves schemas without root composition, and allOf, alone", () => {
+    expect(compositionBranchProblem({ type: "object", properties: {} })).toBeUndefined();
+    expect(compositionBranchProblem({ allOf: [{ type: "object" }] })).toBeUndefined();
+    expect(compositionBranchProblem(undefined)).toBeUndefined();
+  });
+});
+
 describe("unpromptedToolCount", () => {
   it("counts declared read-only candidates without a destructive contradiction", () => {
     const tools = [
@@ -1667,9 +1747,11 @@ describe("registeredToolSchemaProblem", () => {
     expect(registeredToolSchemaProblem(JSON.stringify({ type: "object" }))).toBeUndefined();
   });
 
-  it("allows the optional schema to be omitted but rejects explicit null", () => {
+  it("allows the optional schema to be omitted, in either form a browser reports that", () => {
+    // The draft's `Tool` interface reports an omitted schema as `null`; older builds left it
+    // undefined. Both mean "no schema", and neither is the page's defect.
     expect(registeredToolSchemaProblem(undefined)).toBeUndefined();
-    expect(registeredToolSchemaProblem(null)).toContain("null");
+    expect(registeredToolSchemaProblem(null)).toBeUndefined();
   });
 
   it("reports a schema string a caller could not parse", () => {
@@ -2203,5 +2285,73 @@ describe("conditionalDeliveryProblem", () => {
 
   it("catches the reverse, which is the same defect seen from the other side", () => {
     expect(conditionalDeliveryProblem([], token("t"))).toContain("withheld from a plain request");
+  });
+});
+
+describe("codexCliProfile", () => {
+  const profile = codexCliProfile("https://documents.test/codex/oauth/client.json");
+
+  it("requests the union of the challenge and the published scopes, not one or the other", () => {
+    expect(
+      profile.selectScope({
+        challengeScope: "catalog:read",
+        protectedResourceScopes: ["catalog:read", "catalog:write"],
+        authorizationServerScopes: ["catalog:read", "catalog:write", "admin"],
+      }),
+    ).toBe("catalog:read catalog:write");
+  });
+
+  it("falls back to the authorization server's catalogue only when nothing narrower exists", () => {
+    expect(
+      profile.selectScope({
+        challengeScope: undefined,
+        protectedResourceScopes: [],
+        authorizationServerScopes: ["read", "offline_access"],
+      }),
+    ).toBe("read offline_access");
+    expect(
+      profile.selectScope({
+        challengeScope: undefined,
+        protectedResourceScopes: [],
+        authorizationServerScopes: [],
+      }),
+    ).toBeUndefined();
+  });
+
+  it("appends offline_access from the authorization server, and configured scopes win", () => {
+    const configured = codexCliProfile("https://documents.test/c.json", {
+      configuredScopes: "read",
+    });
+    expect(
+      configured.selectScope({
+        challengeScope: "read write",
+        protectedResourceScopes: ["read", "write"],
+        authorizationServerScopes: ["read", "write", "offline_access"],
+      }),
+    ).toBe("read offline_access");
+  });
+
+  it("derives inserted, then appended, then root discovery URLs for a path-bearing identifier", () => {
+    expect(profile.protectedResourceProbeOrder("https://mcp.test/api/mcp")).toEqual([
+      "https://mcp.test/.well-known/oauth-protected-resource/api/mcp",
+      "https://mcp.test/api/mcp/.well-known/oauth-protected-resource",
+      "https://mcp.test/.well-known/oauth-protected-resource",
+    ]);
+    expect(profile.authorizationServerProbeOrder("https://auth.test/tenant")).toEqual([
+      "https://auth.test/.well-known/oauth-authorization-server/tenant",
+      "https://auth.test/.well-known/openid-configuration/tenant",
+      "https://auth.test/tenant/.well-known/openid-configuration",
+      "https://auth.test/.well-known/oauth-authorization-server",
+    ]);
+  });
+
+  it("derives only the root documents for a path-less identifier", () => {
+    expect(profile.protectedResourceProbeOrder("https://mcp.test/")).toEqual([
+      "https://mcp.test/.well-known/oauth-protected-resource",
+    ]);
+    expect(profile.authorizationServerProbeOrder("https://auth.test")).toEqual([
+      "https://auth.test/.well-known/oauth-authorization-server",
+      "https://auth.test/.well-known/openid-configuration",
+    ]);
   });
 });

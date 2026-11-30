@@ -21,15 +21,16 @@
  * unable* to turn a consumer's run red, however tempting the number is.
  *
  * **Failures are facts a vendor states outright**: a tool publishes at least one behavioural hint
- * and a `title`; no tool claims to be read-only and destructive at once; every name fits the
- * 64-character budget one client publishes as its limit; no single tool spans safe and unsafe HTTP
- * methods; every schema property name survives the validation a client runs before offering the
- * tool; no description hides text a user cannot see.
+ * and a `title`; every name fits the 64-character budget one client publishes as its limit; no
+ * single tool spans safe and unsafe HTTP methods; every schema property name survives the
+ * validation a client runs before offering the tool; no description hides text a user cannot see.
  *
- * **Advisories are everything else** — the caps (one documented, two contested, four unknown), the
- * classifier that may veto a call anyway, descriptions that merely *read* as instructions, and the
- * count of tools that would run unprompted. Each prints its grade, so a reader weighs it rather
- * than taking a forum post for a specification.
+ * **Advisories are everything else** — the caps, most of them contested or unknown; the classifier
+ * that may veto a call anyway; descriptions that merely *read* as instructions; a tool declaring
+ * itself both read-only and destructive, which the schema permits; branches that constrain values
+ * where the schema reference asks for presence only; the retries and parallel runs a read-only or
+ * idempotent hint licenses; and the count of tools declared read-only. Each prints its grade, so a
+ * reader weighs it rather than taking a forum post for a specification.
  *
  * **Nothing here recommends removing a capability to get past a gate.** A destructive tool that is
  * the point of the server stays in the server; the fix is honest annotation, a `title` a human can
@@ -46,6 +47,7 @@ import { chatgptGateAdvisories } from "../../harness/chatgpt-gating.js";
 import { MCP, VENDOR, cite } from "../../harness/specifications.js";
 import {
   annotationProblem,
+  compositionBranchProblem,
   concealedInstructionProblem,
   contradictoryHintProblem,
   instructionShapedDescription,
@@ -174,6 +176,56 @@ export function defineToolGatingSuite(mcpTarget: McpTestTarget): void {
         });
       }
 
+      const contradictory = findings(tools, toolNames, contradictoryHintProblem);
+      if (contradictory.length > 0) {
+        advise(SCOPE, {
+          subject: "read-only and destructive at once",
+          finding: `${contradictory.length} tools declare both hints:\n      ${contradictory.join("\n      ")}`,
+          consequence:
+            "The schema makes `destructiveHint` meaningful only when `readOnlyHint` is false, so a " +
+            "client following it drops the destructive warning — the hint you meant as the " +
+            "safety signal is the one ignored. If the tool can change state, it is not read-only.",
+          source: MCP.TOOL_ANNOTATION_DEFAULTS,
+        });
+      }
+
+      const repeatable = toolNames.filter((_, index) => {
+        const annotations = readToolAnnotations(tools[index]);
+        return annotations?.readOnlyHint === true || annotations?.idempotentHint === true;
+      });
+      if (repeatable.length > 0) {
+        advise(SCOPE, {
+          subject: "calls a client may repeat or run together",
+          finding:
+            `${repeatable.length} tools declare \`readOnlyHint\` or \`idempotentHint\`: ` +
+            nameSome(repeatable),
+          consequence:
+            "These hints now change execution, not only approval. Claude Code retries a read-only " +
+            "or idempotent call once, on a new connection, after a dropped one, and runs read-only " +
+            "calls in parallel with each other; Codex runs read-only tools concurrently too. Make " +
+            "sure each of these is genuinely free of side effects, or safe to repeat with the same " +
+            "arguments — a mislabelled write can run twice, or alongside another.",
+          source: VENDOR.ANTHROPIC_CLAUDE_CODE_CHANGELOG,
+          relation: "reports",
+        });
+      }
+
+      const branching = findings(tools, toolNames, (tool) =>
+        compositionBranchProblem(tool.inputSchema),
+      );
+      if (branching.length > 0) {
+        advise(SCOPE, {
+          subject: "composition branches that constrain values",
+          finding: `${branching.length} schemas:\n      ${branching.join("\n      ")}`,
+          consequence:
+            "The schema reference asks for `properties` at the root and branches that only assert " +
+            "presence. A branch that fails on a type looks exactly like one that does not apply, " +
+            "so a constraint placed inside a branch can let through a value it was written to " +
+            "refuse — validate these arguments server-side whatever the schema says.",
+          source: MCP.TOOL_SCHEMA_COMPOSITION,
+        });
+      }
+
       const instructing = findings(tools, toolNames, (tool) =>
         instructionShapedDescription(tool.description),
       );
@@ -202,7 +254,9 @@ export function defineToolGatingSuite(mcpTarget: McpTestTarget): void {
           consequence:
             "The tool still works. What stops working is the constraint: the branch is flattened " +
             "into one object and described in prose prepended to your description, so anything " +
-            "you were relying on the schema to reject now has to be rejected server-side.",
+            "you were relying on the schema to reject now has to be rejected server-side. That " +
+            "holds even for the shape the schema reference recommends — `properties` at the " +
+            "root, branches holding only `required` — so keep the shape and the server-side check.",
           source: VENDOR.ANTHROPIC_CLAUDE_CODE_MCP,
           relation: "reports",
         });
@@ -240,7 +294,8 @@ export function defineToolGatingSuite(mcpTarget: McpTestTarget): void {
           consequence:
             "Declaring it is right and this is not a request to stop. It is a reminder that the " +
             "client's prompt fails in both directions: it is absent wherever there is no human " +
-            "— an API-side connector, a scheduled runner, a blanket auto-approve mode — and it " +
+            "— an API-side connector, a scheduled runner, a blanket auto-approve mode, or an " +
+            "approval answered by a reviewer model rather than a person — and it " +
             "fires or blocks when you did not want it. Assume each of these runs unattended at " +
             "least once, and make sure the worst such call is one you would have approved: a " +
             "preview plus an authorized `plan` → `apply` step where required. An idempotency " +
@@ -258,7 +313,8 @@ export function defineToolGatingSuite(mcpTarget: McpTestTarget): void {
         consequence:
           "An organization's per-tool `blocked` entry removes the tool before the model sees it; " +
           "a per-tool `ask` is overridden by no allow rule in any mode; one vendor's enterprise " +
-          "MCP policy is off by default for the subscribers it covers; and a safety classifier " +
+          "MCP policy may be off for a whole organization, and a repository setting can switch " +
+          "MCP off for code review alone; and a safety classifier " +
           "may veto a call that policy already allowed — one vendor publishes an 8.5% " +
           "first-stage false-positive rate, and its classifier is reasoning-blind by design, so " +
           "nothing your tool returns can argue with it. None of these is fixable by changing " +
@@ -335,17 +391,6 @@ export function defineToolGatingSuite(mcpTarget: McpTestTarget): void {
         ).toEqual([]);
       });
 
-      it("claims no tool is both read-only and destructive", () => {
-        expect(
-          findings(tools, toolNames, contradictoryHintProblem),
-          cite(
-            MCP.TOOL_ANNOTATIONS,
-            "A tool cannot both be unable to change state and modify or delete. Clients must treat " +
-              "annotations as untrusted, so a contradiction is resolved by the client rather than " +
-              "by the server — and it may be resolved in whichever direction costs the user most.",
-          ),
-        ).toEqual([]);
-      });
     });
 
     describe("the list the client actually receives", () => {
@@ -394,8 +439,8 @@ export function defineToolGatingSuite(mcpTarget: McpTestTarget): void {
             VENDOR.ANTHROPIC_REVIEW_CRITERIA,
             "A single tool accepting both safe (GET, HEAD, OPTIONS) and unsafe (POST, PUT, PATCH, " +
               "DELETE) methods is rejected, and a catch-all `api_request` with a `method` " +
-              "parameter is named explicitly. It carries neither hint honestly, so it is gated as " +
-              "destructive even on its read paths — and " +
+              "parameter is named explicitly. It carries neither hint honestly, so it inherits " +
+              "its write policy even on its read paths — and " +
               '"documenting safe versus unsafe operations within one tool\'s description does not ' +
               'satisfy this requirement". Split by verb.',
           ),

@@ -16,8 +16,14 @@ import type { McpTestTarget } from "../../target.js";
 import { defineChatgptDesktopSuite } from "./chatgpt-desktop.js";
 import { defineClaudeCodeSuite } from "./claude-code.js";
 import { defineClaudeDesktopSuite } from "./claude-desktop.js";
+import { defineCodexCliSuite } from "./codex-cli.js";
 
-export { defineChatgptDesktopSuite, defineClaudeCodeSuite, defineClaudeDesktopSuite };
+export {
+  defineChatgptDesktopSuite,
+  defineClaudeCodeSuite,
+  defineClaudeDesktopSuite,
+  defineCodexCliSuite,
+};
 
 /**
  * Register every OAuth conformance suite this package ships against one target.
@@ -31,4 +37,5 @@ export function defineOAuthConformanceSuites(target: McpTestTarget): void {
   defineClaudeDesktopSuite(target);
   defineClaudeCodeSuite(target);
   defineChatgptDesktopSuite(target);
+  defineCodexCliSuite(target);
 }

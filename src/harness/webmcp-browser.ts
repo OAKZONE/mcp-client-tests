@@ -6,7 +6,9 @@
  * is exactly the failure the vendor documentation names: a page whose unit tests are green while
  * Chrome's DevTools pane reads zero tools, because the registration call never landed. The
  * `navigator` → `document` migration broke that class of test wholesale. So this module asks the
- * page the same question an attached agent asks: `getTools()`.
+ * page through `getTools()` — the surface the draft defines for in-page agents. A browser's own
+ * agent "uses a different internal mechanism" (webmcp#382), so a tool this module reads was
+ * registered and readable; whether a particular browser agent then offers it is not observed here.
  *
  * ## The dependency, and why it is shaped this way
  *
@@ -454,7 +456,7 @@ ${READ_ONCE}
 /**
  * The script that calls one tool with the argument encoding indicated by its published schema.
  *
- * **The tool object never leaves the page.** `executeTool` takes the `RegisteredTool` the surface
+ * **The tool object never leaves the page.** `executeTool` takes the `Tool` the surface
  * handed out, and that object cannot be carried across the evaluation boundary and back — so the
  * whole call, from finding the tool by name to catching the rejection, happens in the tab.
  *
@@ -638,6 +640,7 @@ export async function openWebMcpBrowser(
         "    2. Point `MCP_TESTS_CHROME_PATH` (or the suite's `executablePath` option) at a Chrome " +
         "or Chromium binary. `playwright-core` ships none by design.\n" +
         "    3. Register only `defineWebMcpDeclarativeSuite(target)`, which needs no browser.",
+      { cause: error },
     );
   }
 

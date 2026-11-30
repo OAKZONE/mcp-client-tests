@@ -1,6 +1,16 @@
-/** Checks only servers that advertise Skills; absence of this optional extension is conforming. */
+/**
+ * Checks only servers that advertise Skills; absence of this optional extension is conforming.
+ *
+ * **And only servers on the revision this package has read.** Skills is a Beta extension, and under
+ * SEP-3392 a Beta extension may break under its identifier, marking the break with a `revision`
+ * string in its settings. An absent `revision` is the initial one, which is the text these
+ * assertions come from. A server declaring any `revision` implements a text this package has not
+ * read, so judging it against the older one would fail it for conforming — the suite skips and
+ * says so instead.
+ */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { advise, reportAdvisories } from "../../harness/advisory.js";
 import {
   MCP_STATELESS_REVISION,
   discoverMessage,
@@ -8,13 +18,20 @@ import {
   mcpRequest,
   statelessMessage,
 } from "../../harness/mcp-client.js";
-import { cachingHintsProblem, declaredExtensions } from "../../harness/mcp-surface.js";
+import {
+  cachingHintsProblem,
+  declaredExtensions,
+  extensionRevision,
+} from "../../harness/mcp-surface.js";
 import { SKILLS_EXTENSION, skillManifestProblems } from "../../harness/skills-surface.js";
 import { MCP, cite } from "../../harness/specifications.js";
 import type { McpTestTarget } from "../../target.js";
 import { openWireConnection, type WireConnection } from "./connection.js";
 
 const SUITE_ID = "protocol-skills";
+
+/** The scope advisories are collected and printed under. */
+const SCOPE = "MCP Skills extension";
 
 /**
  * Register the Skills extension's required read methods and manifest/cache checks.
@@ -23,10 +40,13 @@ const SUITE_ID = "protocol-skills";
  * @param target - The server under test.
  */
 export function defineSkillsConformanceSuite(target: McpTestTarget): void {
-  describe("MCP Skills extension", () => {
+  describe(SCOPE, () => {
     let connection: WireConnection;
     let capabilities: Record<string, unknown> | undefined;
+    /** Whether the suite has a subject: Skills declared, on the revision these assertions read. */
     let advertised = false;
+    /** Why the suite skips, when it does. */
+    let skipReason = "Server does not advertise Skills";
 
     async function call(method: string, params: Record<string, unknown> = {}) {
       return mcpRequest(
@@ -44,13 +64,32 @@ export function defineSkillsConformanceSuite(target: McpTestTarget): void {
         { revision: MCP_STATELESS_REVISION, accessToken: connection.accessToken },
       ));
       capabilities = discovery?.capabilities as Record<string, unknown> | undefined;
-      advertised = declaredExtensions(capabilities).includes(SKILLS_EXTENSION);
+      const declared = declaredExtensions(capabilities).includes(SKILLS_EXTENSION);
+      const revision = extensionRevision(capabilities, SKILLS_EXTENSION);
+      advertised = declared && revision === undefined;
+      if (declared && revision !== undefined) {
+        skipReason = `Server advertises Skills revision "${revision}", which this package has not read`;
+        advise(SCOPE, {
+          subject: "Skills `revision`",
+          finding: `\`server/discover\` declares Skills with \`revision: "${revision}"\``,
+          consequence:
+            "Skills is a Beta extension, which may break under the same identifier and marks each " +
+            "break with a `revision`. This package's assertions were written against the initial " +
+            "revision, so they were not run here rather than run against a text you do not " +
+            "implement. A client that does not know your revision SHOULD NOT enable the " +
+            "extension, so keep serving the initial behaviour to callers that negotiate none.",
+          source: MCP.EXTENSION_SKILLS,
+        });
+      }
     }, 180_000);
 
-    afterAll(async () => { await target.authorization?.clearAccountHolders(SUITE_ID); });
+    afterAll(async () => {
+      reportAdvisories(SCOPE);
+      await target.authorization?.clearAccountHolders(SUITE_ID);
+    });
 
     it("declares Resources when it declares Skills", (context) => {
-      if (!advertised) context.skip("Server does not advertise Skills");
+      if (!advertised) context.skip(skipReason);
       expect(capabilities?.resources, cite(MCP.EXTENSION_SKILLS,
         "A Skills server MUST also declare the Resources capability; skill files use resources/read.",
       )).toBeTypeOf("object");
@@ -60,7 +99,7 @@ export function defineSkillsConformanceSuite(target: McpTestTarget): void {
     });
 
     it("returns complete, cacheable manifests through list and get", async (context) => {
-      if (!advertised) context.skip("Server does not advertise Skills");
+      if (!advertised) context.skip(skipReason);
       const seen = new Set<string>();
       let cursor: string | undefined;
       // This is a runner budget, not a specification limit: exhaustion is an explicit harness stop.

@@ -42,6 +42,14 @@ export {
 } from "./chatgpt-desktop.js";
 
 export {
+  CODEX_LOOPBACK_HOSTS,
+  CODEX_SESSION_PORT,
+  codexClientMetadata,
+  codexCliProfile,
+  codexRedirectUri,
+} from "./codex-cli.js";
+
+export {
   CLIENT_GATES,
   chatgptGate,
   chatgptScheduledChatGate,
@@ -49,11 +57,13 @@ export {
   claudeHostedGate,
   codexCliGate,
   copilotCodeReviewGate,
+  cursorAgentSdkGate,
   cursorGate,
   messagesApiGate,
   toolCapSummary,
   unannotatedConsequences,
   vscodeCopilotGate,
+  vscodeLocalHarnessGate,
   type ClientGate,
   type GradedFact,
 } from "./client-gates.js";

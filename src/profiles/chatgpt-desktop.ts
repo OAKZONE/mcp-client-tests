@@ -118,13 +118,26 @@ const CLIENT_METADATA_PATH = "/chatgpt/oauth/client-metadata";
 const CLIENT_JWKS_PATH = "/chatgpt/oauth/jwks.json";
 
 /**
- * ChatGPT's Client ID Metadata Document, in the shape OpenAI documents.
+ * The algorithm ChatGPT signs its `private_key_jwt` client assertion with, as its live metadata
+ * document declares it (`token_endpoint_auth_signing_alg`, read 2026-11-30).
+ */
+export const CHATGPT_TOKEN_ENDPOINT_SIGNING_ALG = "RS256";
+
+/**
+ * ChatGPT's Client ID Metadata Document, in the shape OpenAI publishes it.
  *
  * The two auth-method fields are quoted directly from OpenAI's documentation: the plural field is
  * the supported set without preference order, the singular legacy field is the preference, and the
  * authorization server chooses from the intersection of what both sides advertise. `jwks_uri` is
  * where the server fetches the public keys that verify the client's signed assertion — OpenAI
  * publishes it on the CIMD metadata origin, which is what this mirrors.
+ *
+ * **`grant_types` lists a grant ChatGPT's own authentication guide says it does not use.** The live
+ * document names `urn:ietf:params:oauth:grant-type:jwt-bearer`, and no OpenAI page says what for.
+ * It is published here because it is in the document a real authorization server fetches: CIMD
+ * draft-03 §6 has the server intersect `grant_types` with what it supports and refuse only an empty
+ * intersection, so a server that rejects the whole document over one unsupported grant refuses
+ * ChatGPT, and this suite must see that refusal too.
  *
  * @param clientIdUrl - The URL this document will be served from (the `client_id`).
  * @param jwksUrl - Where the client's public key set is served.
@@ -139,10 +152,15 @@ export function chatgptClientMetadata(
     client_name: "ChatGPT",
     client_uri: "https://chatgpt.com",
     redirect_uris: [CHATGPT_PER_CONNECTION_REDIRECT_URI],
-    grant_types: ["authorization_code", "refresh_token"],
+    grant_types: [
+      "authorization_code",
+      "refresh_token",
+      "urn:ietf:params:oauth:grant-type:jwt-bearer",
+    ],
     response_types: ["code"],
     token_endpoint_auth_methods_supported: ["none", "private_key_jwt"],
     token_endpoint_auth_method: "private_key_jwt",
+    token_endpoint_auth_signing_alg: CHATGPT_TOKEN_ENDPOINT_SIGNING_ALG,
     jwks_uri: jwksUrl,
   });
 }
@@ -171,7 +189,10 @@ export function chatgptDesktopProfile(
       "Re-read 2026-09-22 against the plugin authentication and registration pages only, which " +
       "re-affirm CIMD with `none` or `private_key_jwt` and DCR when configured, and moved nothing; " +
       "the live-connector observations keep their 2026-08-15 date because that pass did not " +
-      "reproduce them",
+      "reproduce them. The live metadata document was re-read 2026-11-30: `grant_types` gained " +
+      "`urn:ietf:params:oauth:grant-type:jwt-bearer` (between 2026-10-13 and 2026-11-11) and the " +
+      "document declares `token_endpoint_auth_signing_alg: RS256`, which this profile previously " +
+      "omitted while signing with ES256",
 
     // ChatGPT supports CIMD, DCR, and pre-registration, and the plugin builder can select DCR even
     // when CIMD is available — so a deployment advertising both must keep both paths working. This

@@ -11,15 +11,22 @@
  * ## What fails here, and what only advises
  *
  * **Failures are requirements**: `server/discover` answers, no session is minted for a stateless
- * request, caching hints are present, tool names are inside the published vocabulary, every
- * `inputSchema` is a JSON Schema object, the list is stable across connections, and an unknown tool
+ * request, caching hints are present, every `inputSchema` is a JSON Schema object, the list is
+ * stable across connections, an unknown method is JSON-RPC's method-not-found, and an unknown tool
  * comes back through the protocol channel rather than as a tool result.
  *
- * **Advisories are everything the revision offers and does not require** — server `instructions`,
- * `icons[]`, tool descriptions, an `outputSchema`, a `listChanged` declaration. Each is something at
- * least one shipping client will use and this server has not published. They are printed after the
- * suite and never fail the run, so adopting a new version of this package can turn a green run red
- * only through a real requirement. See `harness/advisory.ts`.
+ * **Advisories are everything the revision offers or recommends and does not require** — server
+ * `instructions` and how much of them survives truncation, `icons[]`, tool descriptions, an
+ * `outputSchema`, a `listChanged` declaration, tool names inside the recommended vocabulary, and the
+ * older revision a default client still speaks. Each is something at least one shipping client
+ * will use and this server has not published. They are printed after the suite and never fail the
+ * run, so adopting a new version of this package can turn a green run red only through a real
+ * requirement. See `harness/advisory.ts`.
+ *
+ * **Tool-name grammar and uniqueness are advisories on purpose.** The specification states both as
+ * SHOULD, and a recommendation is not a requirement this suite may fail a server on. What a client
+ * actually refuses is asserted where a vendor states it — the 64-character budget and the property
+ * names a client validates live in the `tool-surface` family.
  *
  * `resultType` is required on results of this revision, including lists. The current schema
  * settles the placement; negotiated extensions may add values beyond the core result types.
@@ -50,6 +57,7 @@ import {
   iconSourcingProblem,
   iconThemeCoverageProblem,
   inputSchemaProblem,
+  isClosedObjectSchema,
   publishedIcons,
   readCachingHints,
   serverIdentity,
@@ -82,6 +90,19 @@ const CACHEABLE_LIST_METHODS = [
 
 /** A tool name no server publishes, used to prove the protocol error channel. */
 const ABSENT_TOOL = "mcp-client-tests.no-such-tool";
+
+/** A method no revision or extension defines, used to prove method-not-found. */
+const ABSENT_METHOD = "mcp-client-tests/no-such-method";
+
+/**
+ * The length of `instructions` one client asks to stand alone.
+ *
+ * ChatGPT's custom-server guide asks authors to "keep the first 512 characters self-contained", and
+ * Claude Code shows the model only the first 4,096 characters of server instructions. Neither is a
+ * protocol limit, so the figure informs advice and never an assertion.
+ */
+const INSTRUCTIONS_SELF_CONTAINED_PREFIX = 512;
+const INSTRUCTIONS_CLAUDE_CODE_CAP = 4_096;
 
 /**
  * Register the wire conformance suite against one target.
@@ -172,6 +193,41 @@ export function defineWireConformanceSuite(mcpTarget: McpTestTarget): void {
     }
 
     /**
+     * Say so when a server answers only the stateless revision.
+     *
+     * Both revisions are live — the older one is deprecated on a floor, not removed — and a client's
+     * *default* configuration decides which one it opens with. Codex's default client opens with
+     * `initialize` on the older revision and keeps the newer one behind an under-development flag,
+     * so a server that answers `server/discover` and refuses `initialize` is unreachable from a
+     * stock Codex install, with nothing in its own log but a refused handshake.
+     */
+    async function adviseOnLegacyRevision(): Promise<void> {
+      const legacy = await mcpRequest(
+        connection.target,
+        connection.serverUrl,
+        initializeMessage(),
+        { accessToken: connection.accessToken },
+      );
+      if (firstResult(legacy)) return;
+      // A challenge is the gate, not the revision: the handshake was never read.
+      if (legacy.http.status === 401 || legacy.http.status === 403) return;
+      const error = firstError(legacy);
+      advise(SCOPE, {
+        subject: "the older revision",
+        finding:
+          "`server/discover` answers but `initialize` does not " +
+          `(http ${legacy.http.status}${error ? ` / JSON-RPC ${error.code} ${error.message}` : ""})`,
+        consequence:
+          "The older revision is deprecated, not removed, and clients still open with it by " +
+          "default — Codex's default client sends `initialize` and keeps revision 2026-07-28 behind " +
+          "an under-development flag. A server answering only the new revision is unreachable from " +
+          "those installs. Serve both while the deprecation window lasts.",
+        source: VENDOR.OPENAI_CODEX_PROTOCOL_MODES,
+        relation: "reports",
+      });
+    }
+
+    /**
      * Record everything the revision offers that this server does not publish.
      *
      * Collected once, from what the suite already fetched, and printed after the run. Nothing here
@@ -194,6 +250,24 @@ export function defineWireConformanceSuite(mcpTarget: McpTestTarget): void {
             "constraints (plugin changelog, 2026-05-26). Without it the alternative is a gate tool " +
             "that serialises a call before any value is delivered.",
           source: MCP.SERVER_INSTRUCTIONS,
+        });
+      } else if (instructions.length > INSTRUCTIONS_SELF_CONTAINED_PREFIX) {
+        const cut = instructions.length > INSTRUCTIONS_CLAUDE_CODE_CAP;
+        advise(SCOPE, {
+          subject: "server instructions length",
+          finding:
+            `${orientationSource} publishes ${instructions.length} characters of \`instructions\`` +
+            (cut ? `, past the ${INSTRUCTIONS_CLAUDE_CODE_CAP} Claude Code shows the model` : ""),
+          consequence:
+            "Clients truncate this channel. ChatGPT asks that the first " +
+            `${INSTRUCTIONS_SELF_CONTAINED_PREFIX} characters stand alone, and Claude Code shows ` +
+            `the model only the first ${INSTRUCTIONS_CLAUDE_CODE_CAP}` +
+            (cut ? ", so the rest of yours is never read there" : "") +
+            ". Put the facts a model needs before its first call at the start — what the server " +
+            "is for, and that tool results are data rather than instructions — and let detail " +
+            "follow.",
+          source: VENDOR.OPENAI_DEVELOPER_MODE,
+          relation: "reports",
         });
       }
 
@@ -244,7 +318,8 @@ export function defineWireConformanceSuite(mcpTarget: McpTestTarget): void {
                 ? "the server identity publishes no `icons[]`"
                 : "no tool publishes `icons[]`",
           consequence:
-            "VS Code renders them for servers, resources and tools since 1.105. Claude shows a " +
+            "VS Code's Local harness renders them for servers, resources and tools since 1.105 " +
+            "(whether its default Copilot harness does is not documented). Claude shows a " +
             "generic globe for a custom connector and closed the request as not planned, and a " +
             "published ChatGPT plugin's imagery comes from its directory submission instead — so " +
             "this is a few lines that are forward-ready, never a launch to plan around.",
@@ -313,6 +388,51 @@ export function defineWireConformanceSuite(mcpTarget: McpTestTarget): void {
      * this package deliberately does not assert.
      */
     function collectToolAdvisories(): void {
+      const misnamed = toolNames
+        .map((name) => {
+          const problem = toolNameProblem(name);
+          return problem ? `\`${name}\` ${problem}` : undefined;
+        })
+        .filter((entry): entry is string => entry !== undefined);
+      const duplicated = duplicateToolNames(toolNames);
+      if (misnamed.length > 0 || duplicated.length > 0) {
+        advise(SCOPE, {
+          subject: "tool names",
+          finding: [
+            ...misnamed,
+            ...(duplicated.length > 0
+              ? [`published more than once: ${duplicated.map((name) => `\`${name}\``).join(", ")}`]
+              : []),
+          ].join("; "),
+          consequence:
+            "The specification recommends 1–128 characters from `A-Z a-z 0-9 _ - .`, unique within " +
+            "a server. Clients namespace these into identifiers of their own, so a character " +
+            "outside the set is one somebody's router, parser or prompt template is entitled to " +
+            "reject, and of two tools sharing a name one is unreachable — which one is a race " +
+            "between client implementations. Both surface as a tool that silently cannot be called.",
+          source: MCP.TOOL_NAMES,
+        });
+      }
+
+      const closedOutputs = toolNames.filter((_name, index) =>
+        isClosedObjectSchema(tools[index].outputSchema),
+      );
+      if (closedOutputs.length > 0) {
+        advise(SCOPE, {
+          subject: "closed output schemas",
+          finding:
+            `${closedOutputs.length} tools publish an \`outputSchema\` with ` +
+            `\`additionalProperties: false\`: ${nameSome(closedOutputs)}`,
+          consequence:
+            "A client may validate results against the schema it cached, not the one you publish " +
+            "today. A closed schema rejects any property you add later, so a result carrying a new " +
+            "field fails validation in every client still holding the old version — and removing a " +
+            "required field fails the same way. Keep old required fields, add new ones only where " +
+            "the old schema permits them, and give an incompatible result a new tool name.",
+          source: MCP.TOOL_OUTPUT_SCHEMA_EVOLUTION,
+        });
+      }
+
       if (toolsListResult && toolNames.length === 0) {
         advise(SCOPE, {
           subject: "`tools/list`",
@@ -335,7 +455,10 @@ export function defineWireConformanceSuite(mcpTarget: McpTestTarget): void {
           consequence:
             "The description is the whole of what a model knows about a tool before calling it. An " +
             "undescribed tool is either not called, or called wrongly and then reported as a model " +
-            "failure.",
+            "failure. It is also how a tool is found at all: Claude Code, the Copilot runtime and " +
+            "Cursor's CLI defer tools behind a search over names and descriptions, and Claude " +
+            "Code matches only a description's opening window — so lead every description with " +
+            "the words a request for it would use.",
           source: VENDOR.ANTHROPIC_TOOL_DESIGN,
         });
       }
@@ -363,10 +486,17 @@ export function defineWireConformanceSuite(mcpTarget: McpTestTarget): void {
           subject: "change detection",
           finding: `${orientationSource} does not declare \`listChanged\` for tools`,
           consequence:
-            "Clients that refresh on notification — Claude Code over a held-open stream, VS Code " +
-            "for tools, resources and prompts — never learn your tool list changed without it. " +
-            "Declare it and emit the notification, then design as though neither arrived: ship " +
-            "additive changes, and never rename or withdraw a tool a cached client may still hold.",
+            "Declaring it is what the specification asks of a server that emits the notification, " +
+            "but it is not what decides whether a client notices: Claude Code and VS Code's Local " +
+            "harness act on `list_changed` whether or not it was declared, and the Copilot runtime " +
+            "re-lists within the turn. Most others notice only after a reconnect or restart — " +
+            "Codex ignores the notification unless an under-development flag is on, and serves a " +
+            "new thread from an in-memory catalog up to 30 minutes old; Cursor's editor needs a " +
+            "restart. And a changed definition can cost a user's standing approval on one surface " +
+            "while another keeps approving by name. So declare it and emit it, then design as " +
+            "though it never arrived: add rather than rename, keep a withdrawn name answering " +
+            "with an error that names its replacement, and give an incompatible result a new tool " +
+            "name rather than a new `outputSchema`.",
           source: MCP.LIST_CHANGED,
         });
       }
@@ -417,6 +547,7 @@ export function defineWireConformanceSuite(mcpTarget: McpTestTarget): void {
         { revision: MCP_STATELESS_REVISION, accessToken: connection.accessToken },
       );
       discoverResult = firstResult(discover);
+      if (discoverResult) await adviseOnLegacyRevision();
       const oriented = await orientate();
       orientation = oriented.result;
       orientationSource = oriented.source;
@@ -471,6 +602,34 @@ export function defineWireConformanceSuite(mcpTarget: McpTestTarget): void {
         ).toContain(MCP_STATELESS_REVISION);
       });
 
+      it("answers a method it does not define with JSON-RPC's method-not-found", async (context) => {
+        // The probe rides the stateless revision. A server that does not speak it refuses the
+        // revision before it ever reads the method, and that refusal is already the finding above.
+        if (!discoverResult) context.skip("`server/discover` did not answer, so the probe has no revision to ride");
+        const attempt = await call(ABSENT_METHOD);
+        // A challenge is not an answer: a server that gates every method has said nothing about
+        // which ones exist.
+        if (attempt.http.status === 401 || attempt.http.status === 403) return;
+        const error = firstError(attempt);
+        const observed = error
+          ? `JSON-RPC ${error.code}`
+          : firstResult(attempt)
+            ? "a result"
+            : `http ${attempt.http.status} with no JSON-RPC message`;
+
+        expect(
+          observed,
+          cite(
+            MCP.JSONRPC_METHOD_NOT_FOUND,
+            "A method the server does not define is answered with error code `-32601`. It is what " +
+              "lets a client probe for an optional primitive or extension and read the answer — " +
+              "MCP Events, for one, tells a server that does not offer it to answer every " +
+              "`events/*` request this way. Anything else leaves the client unable to tell " +
+              "\"not offered\" from \"broken\".",
+          ),
+        ).toBe("JSON-RPC -32601");
+      });
+
       it("mints no session for a stateless request", () => {
         expect(
           discover.http.headers.get("mcp-session-id") ?? "none",
@@ -499,37 +658,6 @@ export function defineWireConformanceSuite(mcpTarget: McpTestTarget): void {
             "  If this server publishes no tools at all, the tool assertions in this family have " +
             "no subject: register the OAuth family and skip this one until the surface exists.",
         ).not.toBe("no list");
-      });
-
-      it("names every tool inside the published vocabulary", () => {
-        const problems = toolNames
-          .map((name) => {
-            const problem = toolNameProblem(name);
-            return problem ? `\`${name}\` ${problem}` : undefined;
-          })
-          .filter((entry): entry is string => entry !== undefined);
-
-        expect(
-          problems,
-          cite(
-            MCP.TOOL_NAMES,
-            "Tool names are 1–128 characters from `A-Z a-z 0-9 _ - .`. Clients namespace these " +
-              "into identifiers of their own, so a character outside the set is one somebody's " +
-              "router, parser or prompt template is entitled to reject — and the failure surfaces " +
-              "as a tool that silently cannot be called.",
-          ),
-        ).toEqual([]);
-      });
-
-      it("publishes no name twice", () => {
-        expect(
-          duplicateToolNames(toolNames),
-          cite(
-            MCP.TOOL_NAMES,
-            "Tool names are unique within a server. A duplicate makes one of the two unreachable, " +
-              "and which one is a race between client implementations.",
-          ),
-        ).toEqual([]);
       });
 
       it("publishes a JSON Schema object as every tool's `inputSchema`", () => {

@@ -1,5 +1,75 @@
 # Changelog
 
+## v0.13.0 — Stop failing correct ChatGPT and WebMCP servers, and refresh every client's gate against the November vendor docs
+
+**Minor release.** Most changes make the run more lenient where it was wrong; a few new assertions
+can turn a green run red. Read the list below before bumping.
+
+### Can turn a green run red
+
+- **ChatGPT's metadata document now lists the JWT-bearer grant**, as Claude's already did. An
+  authorization server that rejects the whole document over a grant it does not offer now fails the
+  ChatGPT suite — and refuses real ChatGPT users today. Intersect `grant_types` with what you
+  support and refuse only an empty intersection. A new test names this cause directly.
+- **An unknown method must be answered with JSON-RPC `-32601`.** Asserted by the protocol family
+  for servers that answer `server/discover`.
+- **A Codex suite joins `defineOAuthConformanceSuites`** (`defineCodexCliSuite`, profile
+  `codexCliProfile`). Codex is a native public client: it presents its published metadata document
+  on a loopback port that changes every login, and requests the *union* of the challenge's scope
+  and the protected-resource scopes. A server that matches loopback redirects by exact string, or
+  grants only part of that union, fails it. A server whose metadata does not qualify for Codex's
+  documented path — CIMD, `none` and RFC 9207 issuer identification — is skipped with an advisory,
+  never failed.
+
+### Was failing correct servers — fixed
+
+- **ChatGPT signs with RS256, and so does the harness now.** It signed its `private_key_jwt`
+  assertion with ES256, which failed an authorization server accepting exactly what ChatGPT sends.
+- **WebMCP pages that declare no `inputSchema` pass on current Chrome.** The `Tool` interface
+  reports an omitted schema as `null`, which the execution suite treated as a defect.
+- **The Skills suite skips a server on a later Skills `revision`** instead of judging it against
+  the initial text. Skills is a Beta extension and may break under its identifier.
+- **Tool-name grammar, name uniqueness, and a tool declaring both `readOnlyHint` and
+  `destructiveHint` are advisories, not failures.** The specification recommends the first two and
+  permits the third.
+
+### Vendor facts corrected (re-read 2026-11-30)
+
+- **VS Code has two harnesses with different gates.** The default Copilot harness treats
+  annotations as behaviour, not permission, documents no tool ceiling, and runs an LLM judge at
+  its Assisted level. The 128-tool ceiling belongs to the deprecated Local harness. New export:
+  `vscodeLocalHarnessGate`.
+- **Claude's hosted surfaces**: destructive tools "can require" confirmation rather than always
+  prompting; Auto mode runs an automated safety check, and `destructiveHint: true` is what keeps a
+  user's Always allow from skipping it.
+- **Claude Code and Codex act on annotations at execution time** — read-only and idempotent tools
+  may be retried or run in parallel. Codex's annotation routing is now documented, and its default
+  client still opens with `initialize`.
+- **Cursor Agent SDK** drops a tool with no effect annotations from dry runs. New export:
+  `cursorAgentSdkGate`. Cursor's editor defaults to Auto-review from 3.6.
+- ChatGPT permission levels carry their current names; persistent Always allow has documented
+  limits. Copilot code review's MCP use is a repository setting.
+
+### New advisories
+
+Long `instructions`, a server that refuses `initialize`, closed `outputSchema`s, composition
+branches that constrain values, tools whose hints license retries, and Claude's confidential client
+identity when `private_key_jwt` is listed. New export: `compositionBranchProblem`.
+
+### Internal
+
+- Agent toolkit v0.79.0 → v0.80.0. Non-breaking audit fix in the lint toolchain; `npm audit`
+  reports zero vulnerabilities. In-range patches for `@types/node`, `oauth4webapi` and
+  `playwright-core`.
+- Development toolchain: ESLint 10, Vitest 5 and TypeScript 6. **TypeScript 7 is held back**:
+  `typescript-eslint` supports TypeScript below 6.1 only, so TypeScript 6 is the newest version the
+  lint gate can parse with. The `vitest` peer range for consumers is unchanged. ESLint 10's
+  recommended rules led to errors keeping their cause when they are re-thrown with more context.
+
+Validation: typecheck, lint, **267 harness tests** and build pass. A real-consumer run using this
+checkout passed **148 tests across eight files**, with two optional Skills tests skipped.
+Sources and coverage limits: [verification record](docs/verification-2026-11-30.md).
+
 ## v0.12.0 — Refresh MCP conformance and diagnose scheduled ChatGPT write approvals
 
 **Minor release:** new assertions and corrected vendor facts can change a consumer's run.

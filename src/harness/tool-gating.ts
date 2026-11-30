@@ -181,8 +181,11 @@ export function titleProblem(tool: unknown): string | undefined {
  * Say why a tool's hints cannot all be true at once.
  *
  * A tool declaring both `readOnlyHint: true` and `destructiveHint: true` has told the gate that it
- * cannot change state *and* that it modifies or deletes. One of those is false, and a client
- * resolving the contradiction in the server's favour is the one outcome nobody should want.
+ * cannot change state *and* that it modifies or deletes. **The pair is legal** — the schema makes
+ * `destructiveHint` meaningful only when `readOnlyHint` is false, so a conforming client ignores it
+ * here — which is exactly the trouble: the hint the author meant as a warning is the one dropped,
+ * and a client that does not follow the schema may resolve the pair either way. Worth advising,
+ * never a failure.
  *
  * @param tool - A tool as published.
  * @returns What contradicts what, or undefined when the hints are consistent.
@@ -474,6 +477,53 @@ export function rootSchemaCombinatorProblem(schema: unknown): string | undefined
     "which a client flattens into a single object and describes in prose prepended to your " +
     `description${enforced ? "" : " — the branch's `required` list stops being enforced"}; ` +
     "enforce the constraint server-side, because the schema the model is shown no longer does"
+  );
+}
+
+/** The keywords a composition branch may carry without constraining a value's type or shape. */
+const PRESENCE_ONLY_BRANCH_KEYS: ReadonlySet<string> = new Set([
+  "required",
+  "title",
+  "description",
+  "$comment",
+]);
+
+/**
+ * Say which `oneOf` / `anyOf` branches at a schema's root constrain more than presence.
+ *
+ * The schema reference's guidance for `Tool.inputSchema` is to declare `properties` at the root and
+ * keep composition branches to presence assertions such as `required`. The reason is a validation
+ * property, not taste: a branch that fails on a type constraint is indistinguishable from a branch
+ * that does not apply, so a `type` or `properties` placed inside a branch can pass a value it was
+ * written to refuse — and in a `oneOf`, make two branches match where one was meant to.
+ *
+ * Only the root's branches are read, because that is where the guidance is stated and where an
+ * argument object is first matched.
+ *
+ * @param schema - The published `inputSchema`.
+ * @returns Which branches carry which constraining keywords, or undefined when every branch only
+ *   asserts presence.
+ */
+export function compositionBranchProblem(schema: unknown): string | undefined {
+  const record = asRecord(schema);
+  if (!record) return undefined;
+  const offending = (["oneOf", "anyOf"] as const).flatMap((keyword) => {
+    const branches = record[keyword];
+    if (!Array.isArray(branches)) return [];
+    return branches.flatMap((branch, index) => {
+      const keys = Object.keys(asRecord(branch) ?? {}).filter(
+        (key) => !PRESENCE_ONLY_BRANCH_KEYS.has(key),
+      );
+      return keys.length > 0
+        ? [`\`${keyword}[${index}]\` carries ${keys.map((key) => `\`${key}\``).join(", ")}`]
+        : [];
+    });
+  });
+  if (offending.length === 0) return undefined;
+  return (
+    `constrains values inside composition branches (${offending.join("; ")}) — a branch failing on ` +
+    "a type looks exactly like a branch that does not apply, so declare `properties` at the root " +
+    "and keep each branch to `required`"
   );
 }
 
